@@ -4,8 +4,8 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#101523"><meta name="description" content="Carlo.Mes Domino Studio – Progetta e realizza percorsi di domino con il tuo robot Bluetooth.">
   <title>Carlo.Mes Domino Studio</title>
-  <link rel="stylesheet" href="style.css">
-  <script defer src="planner.js"></script><script defer src="app.js"></script>
+  <link rel="stylesheet" href="style.css?v=1.2">
+  <script defer src="planner.js?v=1.2"></script><script defer src="app.js?v=1.2"></script>
 </head>
 <body>
 <header class="top">
@@ -43,7 +43,7 @@
   <input type="file" id="pathFile" accept=".txt,text/plain,application/json" hidden>
 </section>
 <section id="gallery" class="page hidden">
-  <div class="page-head"><button class="back" data-go="designer">← Designer</button><h1>Galleria percorsi<span>.</span></h1><p>Scegli una forma, adattala allo spazio che hai a disposizione e avvia il robot.</p></div>
+  <div class="page-head"><button class="back" data-go="designer">← Designer</button><h1>Galleria percorsi<span>.</span></h1><p>Scegli una forma: le dimensioni sono calcolate automaticamente in base al raggio di sterzata impostato.</p></div>
   <div id="galleryGrid" class="gallery-grid"></div>
 </section>
 <section id="editor" class="page hidden">
@@ -55,7 +55,7 @@
       <div class="board-foot"><span><i class="legend raw"></i> Disegno originale</span><span><i class="legend planned"></i> Stima robot</span><span><i class="legend complete"></i> Posato</span><span id="gridLabel">Griglia 20 cm</span></div>
     </div>
     <aside class="editor-side">
-      <div class="panel compact"><div class="section-title"><h3>Area di lavoro</h3><button class="info" data-info="scale" aria-label="Info scala">i</button></div><div class="fields two"><label>Larghezza (cm)<input id="areaW" type="number" min="50" max="2000" step="10" value="300"></label><label>Altezza (cm)<input id="areaH" type="number" min="50" max="2000" step="10" value="200"></label></div><label>Scala percorso <output id="scaleLabel">100%</output><input id="scale" type="range" min="50" max="300" step="5" value="100"></label><button id="fitPath" class="small secondary">Adatta all'area</button></div>
+      <div class="panel compact"><div class="section-title"><h3>Area di lavoro</h3><button class="info" data-info="scale" aria-label="Info scala">i</button></div><div class="fields two"><label>Larghezza (cm)<input id="areaW" type="number" min="50" max="2000" step="10" value="300"></label><label>Altezza (cm)<input id="areaH" type="number" min="50" max="2000" step="10" value="200"></label></div><label>Scala percorso <output id="scaleLabel">100%</output><input id="scale" type="range" min="50" max="300" step="5" value="100"></label><div class="inline wrap"><button id="fitPath" class="small secondary">Adatta all'area</button><button id="adaptPath" class="small secondary">Adatta al robot</button></div></div>
       <div class="panel compact"><div class="section-title"><h3>Stima del percorso</h3><button class="info" data-info="estimate" aria-label="Info stima">i</button></div><div class="stat-grid"><div><small>Lunghezza</small><b id="routeLength">0 m</b></div><div><small>Domino</small><b id="routeCount">0</b></div><div><small>Ricariche</small><b id="routeRefills">0</b></div><div><small>Disponibili</small><b id="routeStock">—</b></div></div><div id="warnings" class="warnings"></div></div>
       <div class="panel compact execution"><div class="section-title"><h3 id="runTitle">Pronto a partire?</h3><span id="runBadge" class="tag">In attesa</span></div><div class="progress"><div id="runBar"></div></div><div class="progress-meta"><span id="runProgress">0 / 0</span><span id="runPercent">0%</span></div><p id="runHelp">Posiziona il robot sulla partenza, orientandolo come la freccia verde.</p><button id="startPath" class="primary wide">▶ Avvia percorso</button><div class="run-controls"><button id="pausePath" class="secondary" disabled>Ⅱ Pausa</button><button id="cancelPath" class="danger" disabled>■ Annulla</button></div></div>
     </aside>
@@ -79,7 +79,7 @@
   <div class="panel compact"><h3>Collegamenti ESP32</h3><div class="pin-grid"><span>ENA <b>GPIO25</b></span><span>IN1 <b>GPIO26</b></span><span>IN2 <b>GPIO27</b></span><span>Sterzo <b>GPIO18</b></span><span>Carosello <b>GPIO19</b></span><span>Switch carosello <b>GPIO32</b></span><span>Switch espulsore <b>GPIO33</b></span></div><p class="muted">GND comune; microswitch COM a GND, NO al GPIO. Rimuovi il jumper ENA. Leggi il README per alimentazione, limiti e collaudo.</p><a class="linklike" href="https://github.com/CarloMes12/carlomes-domino-studio#readme" target="_blank" rel="noopener">Apri guida completa ↗</a></div>
 </section>
 </main>
-<footer><span>© Carlo.Mes · Domino Studio V1.1</span><a href="https://www.diymachines.co.uk/rc-domino-laying-machine" target="_blank" rel="noopener">Meccanica originale DIY Machines ↗</a></footer>
+<footer><span>© Carlo.Mes · Domino Studio V1.2</span><a href="https://www.diymachines.co.uk/rc-domino-laying-machine" target="_blank" rel="noopener">Meccanica originale DIY Machines ↗</a></footer>
 <dialog id="modal"><div class="modal-icon" id="modalIcon">i</div><h2 id="modalTitle"></h2><p id="modalBody"></p><div id="modalExtra"></div><div class="modal-actions"><button id="modalCancel" class="secondary">Chiudi</button><button id="modalOk" class="primary">OK</button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 </body></html>

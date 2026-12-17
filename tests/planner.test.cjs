@@ -28,4 +28,27 @@ assert.equal(JSON.stringify(sharp),sharpCopy);
 assert.equal(sharpPlan.blocked,true);
 assert.ok(sharpPlan.desired.every(([x,y])=>x===100||x===150||y===100||y===150));
 assert.equal(P.plan([[0,0],[110,0]],cfg,[100,100]).blocked,true);
+const calibrated={...cfg,radiusL:40,radiusR:40};
+for(const settings of [calibrated,{...cfg,radiusL:25,radiusR:55,trim:5},{...cfg,radiusL:75,radiusR:60,spacing:4.5,trim:-10}]){
+ for(const [name,shape] of P.templates){
+  const project=P.makeProject(name,shape,settings);
+  assert.ok(project,name+' missing');
+  assert.equal(project.check.warnings.length,0,name+': '+project.check.warnings.join('; '));
+  assert.ok(!project.check.invalid&&!project.check.blocked,name);
+  assert.ok(project.check.maxError<2,name+' simulated error '+project.check.maxError);
+  assert.ok(project.check.steps.length>10,name);
+ }
+}
+const heart=P.makeProject(...P.templates[0],calibrated);
+assert.ok(heart.width<=420&&heart.height<=350);
+assert.ok(heart.check.maxError<1);
+const manual=[[70,150],[160,150],[160,60],[250,60]];
+const before=JSON.stringify(manual);
+const adapted=P.adaptDrawing(manual,calibrated,[300,200]);
+assert.equal(JSON.stringify(manual),before,'original manual stroke must remain unchanged');
+assert.ok(adapted);
+assert.equal(adapted.width,300);assert.equal(adapted.height,200);
+assert.ok(!adapted.check.blocked&&adapted.check.warnings.length===0);
+assert.ok(adapted.check.maxError<2);
+console.log('OK: 12 preset × 3 calibrazioni, cuore e adattamento di curve disegnate.');
 console.log('OK: planner dritto/curva, segmentazione, JSON TXT, limiti e 12 preset.');

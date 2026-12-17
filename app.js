@@ -31,7 +31,7 @@ $('modalOk').onclick=()=>closeModal($('modalInput')?$('modalInput').value:true);
 $('modal').addEventListener('cancel',e=>{e.preventDefault();closeModal(false)});
 const infos={
  firmware:['Come installare il firmware','Scarica il file .ino sul PC, aprilo in Arduino IDE e seleziona ESP32 Dev Module. Installa il pacchetto esp32 di Espressif Systems. Non servono librerie esterne. Non collegare i servo ai 3,3 V; consulta il README prima di alimentare tutto.'],
- draw:['Disegna un percorso continuo','Il primo punto è la partenza; la freccia verde indica l’orientamento del robot. Disegna un unico tratto o continua dall’ultimo punto. Il tuo tratto non viene modificato. Attiva Traiettoria robot per vedere la stima del movimento fisico; se la differenza è troppo grande, il robot non parte. Annulla e ripristina le modifiche con le frecce.'],
+ draw:['Disegna un percorso continuo','Il primo punto è la partenza; la freccia verde indica l’orientamento del robot. Disegna un unico tratto o continua dall’ultimo punto. Il tuo tratto resta invariato. Se una curva è troppo stretta, usa Adatta al robot per proporre un disegno con curve più dolci. Puoi annullare la modifica. Traiettoria robot mostra la stima fisica. Annulla e ripristina le modifiche con le frecce.'],
  scale:['Dimensioni reali','Le dimensioni sono in centimetri. Cambia l’area disponibile per la griglia, oppure usa Scala per ingrandire/ridurre il disegno. Adatta all’area lo centra mantenendo le proporzioni.'],
  estimate:['Stima e precisione','La simulazione usa distanza per ciclo e raggi di curvatura calibrati. Non misura la posizione reale né rileva ostacoli. Verifica fisicamente che la superficie sia libera e lascia spazio attorno all’intero percorso.'],
  manual:['Guida dal vivo','Tieni premuto Avanti per posare domino. Rilascia per mettere in pausa; tieni premuto nuovamente per riprendere. Usa lo sterzo anche mentre avanzi. Retromarcia di prova soltanto a carosello rimosso; richiede poi riallineamento.'],
@@ -51,6 +51,7 @@ function nav(to){
  if(page==='live'&&to!=='live'&&connected&&status.mode===2&&status.state!=='empty'){releaseManual();send('PAUSE').catch(()=>{});historyReplace(page);toast('Termina la guida prima di cambiare pagina.');return}
  page=to;document.querySelectorAll('.page').forEach(p=>p.classList.toggle('hidden',p.id!==to));if(location.hash!=='#'+to)historyReplace(to);
  if(to==='editor'){requestAnimationFrame(()=>{sizeBoard();renderBoard()});updateEditor()}
+ if(to==='gallery')buildGallery();
  if(to==='designer')$('restoreDraft').classList.toggle('hidden',!readStorage(draftKey())&&(demo||!readStorage(runKey)));
  if(to==='live')drawStock();window.scrollTo({top:0,behavior:'instant'});
 }
@@ -214,7 +215,7 @@ function refresh(){
 }
 function stateLabel(s){return({offline:'Non connesso',idle:'Fermo',run:'In movimento',index:'Cambio colonna',paused:'In pausa',empty:'Carosello vuoto',fault:'Riallineamento necessario',test:'Test in corso'})[s]||s}
 function snapshot(){return {name,width:area[0],height:area[1],points:points.map(p=>p.slice())}}
-function restore(s){points=s.points.map(p=>p.slice());name=s.name;area=[s.width,s.height];$('areaW').value=area[0];$('areaH').value=area[1];scaleBase=null;$('scale').value=100;$('scaleLabel').textContent='100%';replan()}
+function restore(s){points=s.points.map(p=>p.slice());name=s.name;area=[s.width,s.height];$('areaW').value=area[0];$('areaH').value=area[1];scaleBase=null;$('scale').value=100;$('scaleLabel').textContent='100%';if(page==='editor')sizeBoard();replan()}
 function remember(){history.push(snapshot());if(history.length>50)history.shift();future=[];scaleBase=null}
 function draftKey(){return demo?storeKey+'.demo':storeKey}
 function dirtyDraft(){saveStorage(draftKey(),points.length>1?snapshot():null)}
@@ -232,10 +233,11 @@ $('restoreDraft').onclick=async()=>{
 function download(filename,data){const blob=new Blob([JSON.stringify(data,null,2)],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 function cleanName(s){return s.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').trim().slice(0,100)||'Percorso'}
 $('savePath').onclick=async()=>{if(points.length<2){toast('Disegna prima un percorso.');return}const label=await modal('Salva la tua creazione','Dai un nome al percorso. Potrai importarlo nuovamente da qualsiasi dispositivo.',{input:name==='Nuovo percorso'?'Il mio percorso':name,ok:'Scarica TXT',cancel:'Annulla',icon:'↓'});if(typeof label!=='string'||!label.trim())return;name=label.trim();download(cleanName(name)+'.txt',{format:'CarloMes-DominoStudio',version:1,name,units:'cm',canvas:{width:area[0],height:area[1]},startHeading:Math.round(plan.heading*180/Math.PI*100)/100,points:points.map(p=>p.map(x=>Math.round(x*100)/100))});dirtyDraft();updateEditor();toast('Percorso salvato')};
-function replan(){if(drawing)return;plan=P.plan(points,cfg,area);updateEditor();renderBoard()}
+function replan(){if(drawing)return;if(!run&&(simTimer||simPos>=0))simStop();plan=P.plan(points,cfg,area);updateEditor();renderBoard()}
 function updateEditor(){
  $('editorName').textContent=name;$('drawHint').classList.toggle('hidden',points.length>0);
- ['undo','redo','clear','savePath','simBtn','areaW','areaH','scale','fitPath'].forEach(id=>$(id).disabled=!!run);
+ ['undo','redo','clear','savePath','simBtn','areaW','areaH','scale','fitPath','adaptPath'].forEach(id=>$(id).disabled=!!run);
+ $('adaptPath').disabled=!!run||points.length<2;
  $('undo').disabled=!!run||!history.length;$('redo').disabled=!!run||!future.length;
  $('routeLength').textContent=(plan.length/100).toLocaleString('it-IT',{maximumFractionDigits:2})+' m';
  const count=run?run.total:plan.steps.length,stock=connected&&status.stock>=0?status.stock:CAP;
@@ -245,12 +247,12 @@ function updateEditor(){
  if(!plan.warnings.length&&count){const d=document.createElement('div');d.className='warning good';d.textContent='✓ Traiettoria stimata pronta';$('warnings').append(d)}
  const done=run?run.completed:0,pct=count?Math.min(100,Math.round(done/count*100)):0;
  $('runBar').style.width=pct+'%';$('runProgress').textContent=done+' / '+count;$('runPercent').textContent=pct+'%';
- $('startPath').disabled=!!run||!connected||stale||!status.home||status.stock<=0||status.state!=='idle'||!count||plan.invalid||(!demo&&plan.blocked);
+ $('startPath').disabled=!!run||!connected||stale||!status.home||status.stock<=0||status.state!=='idle'||!count||plan.invalid||plan.blocked;
  $('startPath').classList.toggle('hidden',!!run);
  $('runTitle').textContent=run?(run.hold?'Percorso in pausa':'Creazione in corso'):'Pronto a partire?';
  $('runBadge').textContent=run?(run.hold?'In pausa':stateLabel(status.state)):'In attesa';$('runBadge').className='tag '+(run?(run.hold?'gold':'green'):'');
  $('startPath').textContent=demo?'▶ Avvia prova virtuale':'▶ Avvia percorso';
- $('runHelp').textContent=run?(status.state==='empty'?'Ricarica tutte le colonne del carosello.':run.recover?'Verifica la posizione del robot prima di riprendere.':'Il robot sta seguendo la sequenza di movimenti.'):plan.blocked&&!demo?'Questo percorso supera i limiti stimati del robot. Ingrandiscilo, correggi le curve o calibra lo sterzo prima di avviarlo.':demo?'Avvia una prova virtuale senza inviare comandi Bluetooth.':'Posiziona il robot sulla partenza, orientandolo come la freccia verde.';
+ $('runHelp').textContent=run?(status.state==='empty'?'Ricarica tutte le colonne del carosello.':run.recover?'Verifica la posizione del robot prima di riprendere.':'Il robot sta seguendo la sequenza di movimenti.'):plan.blocked?'Questo percorso supera i limiti di sterzata. Usa Adatta al robot oppure correggi le curve.':demo?'Avvia una prova virtuale senza inviare comandi Bluetooth.':'Posiziona il robot sulla partenza, orientandolo come la freccia verde.';
  $('pausePath').textContent=run&&status.state==='empty'?'↻ Ricarica':run?.hold?'▶ Riprendi':'Ⅱ Pausa';$('pausePath').disabled=!run||!connected||stale;$('cancelPath').disabled=!run;
  $('board').style.cursor=run?'default':'crosshair';
 }
@@ -262,7 +264,21 @@ $('areaW').onchange=changeArea;$('areaH').onchange=changeArea;
 $('scale').onpointerdown=()=>{if(run)return;history.push(snapshot());future=[];scaleBase=points.map(p=>p.slice())};
 $('scale').oninput=()=>{if(run)return;if(!scaleBase){history.push(snapshot());future=[];scaleBase=points.map(p=>p.slice());}points=P.resize(scaleBase,Number($('scale').value)/100);$('scaleLabel').textContent=$('scale').value+'%';replan()};
 $('scale').onchange=()=>{scaleBase=null;$('scale').value=100;$('scaleLabel').textContent='100%';dirtyDraft()};
-$('fitPath').onclick=()=>{if(points.length<2||run)return;remember();points=P.fit(points,...area,.12);replan();dirtyDraft()};
+$('fitPath').onclick=()=>{if(points.length<2||run)return;remember();simStop();points=P.fit(points,...area,.12);replan();dirtyDraft()};
+$('adaptPath').onclick=async()=>{
+ if(run||points.length<2)return;
+ if(!plan.blocked&&!plan.invalid&&!plan.collision&&!plan.warnings.length&&plan.steps.length){toast('Il percorso è già compatibile con il modello.');return}
+ const original=snapshot();
+ $('adaptPath').disabled=true;$('adaptPath').textContent='Calcolo…';
+ await new Promise(resolve=>setTimeout(resolve,30));
+ const candidate=P.adaptDrawing(original.points,cfg,[original.width,original.height]);
+ $('adaptPath').disabled=false;$('adaptPath').textContent='Adatta al robot';
+ if(!candidate){await modal('Non basta arrotondare le curve','Questo disegno richiede curve o incroci che il robot non può eseguire nello spazio disponibile. Prova a semplificarlo o a ingrandire l’area.',{cancel:false,icon:'!',style:'warn'});return}
+ const body='Il sito propone una versione arrotondata e, se necessario, più grande, compatibile con i raggi di sterzata impostati. Area proposta: '+candidate.width+' × '+candidate.height+' cm. Puoi tornare al disegno originale con Annulla.';
+ if(!await modal('Adattare il percorso?',body,{ok:'Applica adattamento',cancel:'Mantieni originale',icon:'↗'}))return;
+ if(page!=='editor'||run||JSON.stringify(snapshot())!==JSON.stringify(original))return;
+ remember();simStop();restore({name:original.name,width:candidate.width,height:candidate.height,points:candidate.points});sizeBoard();dirtyDraft();toast('Percorso adattato · disegno originale recuperabile con Annulla');
+};
 $('showPlan').onchange=()=>{if(!$('showPlan').checked&&!run)simStop();renderBoard()};
 function sizeBoard(){
  const canvas=$('board'),wr=$('boardWrap'),r=wr.getBoundingClientRect();if(!r.width)return;
@@ -299,11 +315,11 @@ $('board').addEventListener('pointermove',e=>{if(!drawing)return;const events=e.
 function finishDraw(){if(!drawing)return;drawing=false;replan();dirtyDraft()}
 $('board').addEventListener('pointerup',finishDraw);$('board').addEventListener('pointercancel',finishDraw);
 function simStop(){clearInterval(simTimer);simTimer=null;simPos=-1;$('simBtn').textContent='▷ Simula'}
-$('simBtn').onclick=()=>{if(run)return;if(simTimer){simStop();renderBoard();return}if(!plan.steps.length){toast('Disegna un percorso prima di simulare');return}simPos=0;$('showPlan').checked=true;$('simBtn').textContent='■ Ferma simulazione';const step=Math.max(1,Math.ceil(plan.steps.length/180));simTimer=setInterval(()=>{simPos=Math.min(plan.steps.length,simPos+step);renderBoard();if(simPos>=plan.steps.length){clearInterval(simTimer);simTimer=null;$('simBtn').textContent='▷ Simula';toast('Simulazione completata')}},45)};
+$('simBtn').onclick=()=>{if(run)return;if(plan.blocked){toast('Adatta prima il disegno al robot. Puoi confrontare la stima con Traiettoria robot.');return}if(simTimer){simStop();renderBoard();return}if(!plan.steps.length){toast('Disegna un percorso prima di simulare');return}simPos=0;$('showPlan').checked=true;$('simBtn').textContent='■ Ferma simulazione';const step=Math.max(1,Math.ceil(plan.steps.length/180));simTimer=setInterval(()=>{simPos=Math.min(plan.steps.length,simPos+step);renderBoard();if(simPos>=plan.steps.length){clearInterval(simTimer);simTimer=null;$('simBtn').textContent='▷ Simula';toast('Simulazione completata')}},45)};
 function persistRun(){if(demo)return;if(run){const {sending,...r}=run;saveStorage(runKey,r)}else saveStorage(runKey,null)}
 function newJobId(){return Math.floor(Math.random()*2000000000)+1}
 $('startPath').onclick=async()=>{
- if(!plan.steps.length||plan.invalid||(!demo&&plan.blocked)||run||!connected||status.state!=='idle'||status.stock<=0)return;
+ if(!plan.steps.length||plan.invalid||plan.blocked||run||!connected||status.state!=='idle'||status.stock<=0)return;
  const message=demo?'Il percorso sarà eseguito soltanto dal robot virtuale. Nessun dispositivo sarà contattato.': 'Posiziona il robot sul punto verde e orientalo secondo la freccia. Controlla che l’intero spazio sia libero.\n'+plan.steps.length+' domino previsti.'+(plan.warnings.length?'\n\n'+plan.warnings.join('\n'):'');
  if(!await modal('Pronto a creare?',message,{ok:demo?'Avvia dimostrazione':'Avvia il robot',cancel:'Annulla',icon:'▷',style:plan.warnings.length?'warn':'success'}))return;
  if(!connected||stale||status.state!=='idle')return toast('Robot non pronto.');
@@ -461,7 +477,20 @@ function drawMini(canvas,pts,color='#7fb0ff',fill='#13233b'){
  ctx.strokeStyle='#ffffff0b';ctx.beginPath();for(let x=0;x<w;x+=20){ctx.moveTo(x,0);ctx.lineTo(x,h)}for(let y=0;y<h;y+=20){ctx.moveTo(0,y);ctx.lineTo(w,y)}ctx.stroke();
  const p=P.fit(pts,w,h,.14);pathLine(ctx,p,a=>a[0],a=>a[1],color,3,[4,6]);ctx.fillStyle='#70ddac';ctx.beginPath();ctx.arc(...p[0],5,0,Math.PI*2);ctx.fill();ctx.fillStyle='#f7b76e';ctx.beginPath();ctx.arc(...p.at(-1),4,0,Math.PI*2);ctx.fill()
 }
-function buildGallery(){for(const [title,svg] of P.templates){const p=P.preset(svg),b=document.createElement('button');b.className='gallery-card';const c=document.createElement('canvas');c.width=300;c.height=210;drawMini(c,p);const t=document.createElement('b');t.textContent=title;const sub=document.createElement('small');sub.textContent='Personalizza il percorso →';b.append(c,t,sub);b.onclick=()=>{setProject({name:title,width:400,height:300,points:P.fit(p,400,300,.12)});dirtyDraft()};$('galleryGrid').append(b)}}
+function buildGallery(){
+ $('galleryGrid').replaceChildren();
+ for(const [title,shape] of P.templates){
+  const b=document.createElement('button');b.className='gallery-card';
+  const c=document.createElement('canvas');c.width=300;c.height=210;drawMini(c,shape);
+  const t=document.createElement('b');t.textContent=title;
+  const sub=document.createElement('small');
+  const project=P.makeProject(title,shape,cfg);
+  const ready=project&&!project.check.blocked&&!project.check.invalid&&!project.check.collision&&!project.check.warnings.length;
+  if(ready){sub.textContent=project.width+' × '+project.height+' cm · '+project.check.steps.length+' domino';b.onclick=()=>{setProject(project);dirtyDraft()}}
+  else{sub.textContent='Richiede una calibrazione o uno spazio diverso';b.disabled=true}
+  b.append(c,t,sub);$('galleryGrid').append(b);
+ }
+}
 function heroArt(){
  const c=$('heroCanvas'),ctx=c.getContext('2d'),w=c.width,h=c.height;
  ctx.clearRect(0,0,w,h);const proj=(x,y,z=0)=>[w*.51+x*1.02-y*.66,h*.56+x*.36+y*.43-z];
@@ -474,6 +503,6 @@ function heroArt(){
 }
 createSettings();fillConfig();buildGallery();heroArt();
 drawMini($('newArt'),P.preset('M5 70 C30 5 65 96 100 22'),'#8ebcff','#1a355a');
-drawMini($('galleryArt'),P.preset(P.templates[0][1]),'#73e5b7','#1b403e');
+drawMini($('galleryArt'),P.templates[0][1],'#73e5b7','#1b403e');
 drawMini($('importArt'),P.preset('M10 80 V20 H65 L90 45 V80 H10 M65 20 V45 H90'),'#ffcc8d','#493b36');
 showConn();nav('home');
