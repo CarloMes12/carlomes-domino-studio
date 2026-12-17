@@ -22,4 +22,10 @@ assert.throws(()=>P.parse(JSON.stringify({...file,canvas:{width:0,height:100}}))
 assert.equal(P.templates.length,12);
 assert.equal(P.plan([],cfg,[100,100]).steps.length,0);
 assert.ok(P.plan([[0,0],[20000,0]],cfg,[2000,2000]).invalid);
+const sharp=[[100,100],[150,100],[150,150],[100,150],[100,101]];
+const sharpCopy=JSON.stringify(sharp),sharpPlan=P.plan(sharp,cfg,[300,200]);
+assert.equal(JSON.stringify(sharp),sharpCopy);
+assert.equal(sharpPlan.blocked,true);
+assert.ok(sharpPlan.desired.every(([x,y])=>x===100||x===150||y===100||y===150));
+assert.equal(P.plan([[0,0],[110,0]],cfg,[100,100]).blocked,true);
 console.log('OK: planner dritto/curva, segmentazione, JSON TXT, limiti e 12 preset.');

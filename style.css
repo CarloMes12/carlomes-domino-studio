@@ -7,3 +7,21 @@ main{max-width:1480px;padding:30px clamp(18px,4vw,48px) 48px;margin:auto;min-hei
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 .qr-link{display:inline-block;margin-top:12px;color:#b1ccf6;font-size:12px;font-weight:650}.qr-link:hover{text-decoration:underline}
+
+/* Accesso separato dallo studio */
+.entry-hero{max-width:1120px;min-height:440px;margin:clamp(8px,5vh,60px) auto 0;align-items:stretch}
+.entry-hero .hero-copy{display:flex;flex-direction:column;justify-content:center}
+.entry-hero h1{font-size:clamp(39px,5.5vw,71px)}
+.entry-hero .hero-visual{min-height:260px}
+.entry-actions{display:grid;gap:12px;max-width:370px}
+.entry-actions button{min-height:53px;font-size:15px}
+.entry-downloads{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin-top:27px}
+.entry-downloads .secondary{min-height:38px;font-size:12px;padding:9px 12px}
+.demo-banner{display:flex;align-items:center;gap:14px;padding:16px 19px;border-radius:14px;background:#423724;border:1px solid #79613f;color:#ffd9a1;margin-bottom:16px;flex-wrap:wrap}
+.demo-banner span{font-size:13px;color:#edc894}
+.connection.demo{color:#ffdc9c;border-color:#79613f;background:#423724;cursor:default}
+.connection.demo .dot{background:#ffbc69}
+#exitDemo{font-size:12px;min-height:38px;padding:9px 13px}
+#dashboard .home-grid{margin-top:0}
+.board-foot .legend.raw{background:#80b8ff}
+@media(max-width:700px){.entry-hero{margin:0 auto;min-height:0}.entry-hero .hero-copy{padding:27px 22px}.entry-hero .hero-visual{min-height:140px;max-height:210px}.entry-hero .hero-visual canvas{max-height:210px}.entry-actions{max-width:none}.entry-downloads{margin-top:20px}.top-actions{flex-wrap:wrap;justify-content:flex-end;gap:6px}#exitDemo{font-size:11px;padding:7px 9px;min-height:32px}.connection.demo{font-size:10px;padding:5px 8px}}

@@ -42,8 +42,8 @@ function plan(raw,cfg,area){
  if(![s,l,r,wb].every(x=>Number.isFinite(x)&&x>0))return {...result,warnings:["Calibrazione non valida."]};
  const clean=raw.filter((p,i)=>!i||dist(p,raw[i-1])>.02);
  if(clean.length<2)return result;
- const curve=smooth(simplify(clean,Math.max(.15,s*.17)));
- const {points:ds,length}=resample(curve,s);
+ // Preserve the original polyline. Sampling creates domino positions without moving the drawn vertices.
+ const {points:ds,length}=resample(clean,s);
  result.length=length;result.desired=ds;
  if(ds.length>4000){result.warnings.push("Percorso troppo lungo: suddividilo in più progetti (massimo 4.000 cicli).");result.invalid=true;return result;}
  if(ds.length<2){result.warnings.push("Il percorso è più corto della distanza tra due domino.");return result;}
@@ -51,7 +51,7 @@ function plan(raw,cfg,area){
  let saturated=0,collision=false,outside=false;
  // Il modello usa la curvatura misurata a sterzo massimo, non un GPS.
  for(let i=1;i<ds.length;i++){
-  const look=Math.min(ds.length-1,i+1),goal=ds[look];
+  const goal=ds[i];
   const d=Math.hypot(goal[0]-x,goal[1]-y),err=wrap(Math.atan2(goal[1]-y,goal[0]-x)-h);
   const desiredK=d>.02?2*Math.sin(err)/Math.max(d,s):0;
   let k=clamp(desiredK,-1/l,1/r);
@@ -83,10 +83,11 @@ function plan(raw,cfg,area){
   if(last&&last.angle===angle&&last.count<60)last.count++;
   else result.segments.push({angle,count:1});
  }
- if(saturated)result.warnings.push("Curve strette: la traiettoria è stata adattata al raggio del robot.");
- if(result.maxError>Math.max(s*2,8))result.warnings.push("Il robot potrebbe allontanarsi dal disegno di circa "+Math.round(result.maxError)+" cm nel modello. Aumenta la scala o semplifica le curve.");
+ if(saturated)result.warnings.push("Alcune curve superano il raggio di sterzata. Il disegno resta invariato; attiva Traiettoria robot per confrontare la stima.");
+ if(result.maxError>Math.max(s*2,8)){result.blocked=true;result.warnings.push("Percorso non eseguibile con questa calibrazione: scostamento stimato di "+Math.round(result.maxError)+" cm. Ingrandisci il percorso o ridisegna le curve.");}
  if(collision)result.warnings.push("Possibile incrocio con domino già posati: verifica lo spazio; non c'è rilevamento ostacoli.");
- if(outside)result.warnings.push("La traiettoria stimata esce dall’area di lavoro. Verifica lo spazio disponibile.");
+ if(area&&clean.some(([a,b])=>a<0||b<0||a>area[0]||b>area[1]))outside=true;
+ if(outside){result.blocked=true;result.warnings.push("Il disegno o la traiettoria stimata esce dall’area di lavoro. Adatta il percorso prima di avviarlo.");}
  return result;
 }
 function fit(p,w,h,margin=.1){

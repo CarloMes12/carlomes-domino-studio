@@ -9,6 +9,7 @@ const fields=[
  ['Geometria e calibrazione','spacing','Distanza fra domino (cm)',3,.5,20,.1],['Geometria e calibrazione','wheelbase','Interasse (cm)',20,5,100,.1],['Geometria e calibrazione','width','Larghezza robot (cm)',20,5,100,.1],['Geometria e calibrazione','length','Lunghezza robot (cm)',32,10,150,.1],['Geometria e calibrazione','radiusL','Raggio minimo sinistro (cm)',40,5,500,.1],['Geometria e calibrazione','radiusR','Raggio minimo destro (cm)',40,5,500,.1],['Geometria e calibrazione','offset','Centro corpo davanti all’uscita (cm)',16,-60,60,.1]
 ];
 const defaults=Object.fromEntries(fields.map(f=>[f[1],f[3]]));
+let demo=false,virtual=null,virtualTimer=null;
 let cfg={...defaults},cfgIncoming={},device=null,rx=null,tx=null,connected=false,connecting=false,heartbeat=null,writeChain=Promise.resolve(),pending=null,recv='',lastStatusAt=0,stale=false;
 let status={state:'offline',stock:-1,col:1,total:0,job:0,done:0,target:0,home:0,e:0,c:0,mode:0,fault:'-'};
 let page='home',toastTimer=0,modalResolve=null,modalKind='',emptyShown=false,lastFault='',configBusy=false;
@@ -30,7 +31,7 @@ $('modalOk').onclick=()=>closeModal($('modalInput')?$('modalInput').value:true);
 $('modal').addEventListener('cancel',e=>{e.preventDefault();closeModal(false)});
 const infos={
  firmware:['Come installare il firmware','Scarica il file .ino sul PC, aprilo in Arduino IDE e seleziona ESP32 Dev Module. Installa il pacchetto esp32 di Espressif Systems. Non servono librerie esterne. Non collegare i servo ai 3,3 V; consulta il README prima di alimentare tutto.'],
- draw:['Disegna un percorso continuo','Il primo punto è la partenza; la freccia verde indica l’orientamento del robot. Disegna un unico tratto o continua dall’ultimo punto. Le curve troppo strette vengono approssimate. Annulla e ripristina le modifiche con le frecce.'],
+ draw:['Disegna un percorso continuo','Il primo punto è la partenza; la freccia verde indica l’orientamento del robot. Disegna un unico tratto o continua dall’ultimo punto. Il tuo tratto non viene modificato. Attiva Traiettoria robot per vedere la stima del movimento fisico; se la differenza è troppo grande, il robot non parte. Annulla e ripristina le modifiche con le frecce.'],
  scale:['Dimensioni reali','Le dimensioni sono in centimetri. Cambia l’area disponibile per la griglia, oppure usa Scala per ingrandire/ridurre il disegno. Adatta all’area lo centra mantenendo le proporzioni.'],
  estimate:['Stima e precisione','La simulazione usa distanza per ciclo e raggi di curvatura calibrati. Non misura la posizione reale né rileva ostacoli. Verifica fisicamente che la superficie sia libera e lascia spazio attorno all’intero percorso.'],
  manual:['Guida dal vivo','Tieni premuto Avanti per posare domino. Rilascia per mettere in pausa; tieni premuto nuovamente per riprendere. Usa lo sterzo anche mentre avanzi. Retromarcia di prova soltanto a carosello rimosso; richiede poi riallineamento.'],
@@ -41,24 +42,85 @@ const infos={
 document.querySelectorAll('[data-info]').forEach(b=>b.onclick=()=>modal(...infos[b.dataset.info],{cancel:false}));
 function nav(to){
  if(!document.getElementById(to)?.classList.contains('page'))to='home';
+ if(!connected||connecting){to='home';}
+ else if(to==='home')to='dashboard';
+ if(!connected){page='home';document.querySelectorAll('.page').forEach(p=>p.classList.toggle('hidden',p.id!=='home'));historyReplace('home');window.scrollTo(0,0);return}
+
  if(run&&to!=='editor'&&page==='editor'){historyReplace(page);toast('Metti fine al percorso prima di cambiare pagina.');return}
  if(calibrationRun&&to!=='settings'){historyReplace(page);toast('Completa o annulla la calibrazione prima di cambiare pagina.');return}
  if(page==='live'&&to!=='live'&&connected&&status.mode===2&&status.state!=='empty'){releaseManual();send('PAUSE').catch(()=>{});historyReplace(page);toast('Termina la guida prima di cambiare pagina.');return}
  page=to;document.querySelectorAll('.page').forEach(p=>p.classList.toggle('hidden',p.id!==to));if(location.hash!=='#'+to)historyReplace(to);
  if(to==='editor'){requestAnimationFrame(()=>{sizeBoard();renderBoard()});updateEditor()}
- if(to==='designer')$('restoreDraft').classList.toggle('hidden',!readStorage(storeKey)&&!readStorage(runKey));
+ if(to==='designer')$('restoreDraft').classList.toggle('hidden',!readStorage(draftKey())&&(demo||!readStorage(runKey)));
  if(to==='live')drawStock();window.scrollTo({top:0,behavior:'instant'});
 }
 function historyReplace(to){window.history.replaceState(null,'','#'+to)}
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>nav(b.dataset.go));$('gear').onclick=()=>nav('settings');
 window.addEventListener('hashchange',()=>nav(location.hash.slice(1)||'home'));
 function showConn(){
- $('connectionText').textContent=connecting?'Connessione…':connected?(stale?'Verifica link…':'Robot connesso'):'Non connesso';
- $('connection').classList.toggle('connected',connected&&!stale);$('connect').textContent=connected?'⌁  Disconnetti robot':connecting?'Connessione…':'⌁  Connetti robot';$('connect').disabled=connecting;
- $('compat').textContent=connected?'Bluetooth BLE · connessione diretta alla macchina':navigator.bluetooth?'Bluetooth diretto · Nessuna configurazione Wi-Fi':'Web Bluetooth non disponibile in questo browser. Puoi progettare offline.';
+ $('sessionActions').classList.toggle('hidden',!connected||connecting);
+ $('exitDemo').classList.toggle('hidden',!demo);
+ $('demoBanner').classList.toggle('hidden',!demo);
+ $('connection').classList.toggle('demo',demo);
+ $('connectionText').textContent=demo?'Dimostrazione':connecting?'Connessione…':connected?(stale?'Verifica link…':'Robot connesso'):'Non connesso';
+ $('connection').classList.toggle('connected',connected&&!demo&&!stale);$('connect').textContent=connecting?'Connessione…':'⌁  Connetti robot';$('connect').disabled=connecting;
+ $('enterDemo').disabled=connecting;
+ $('compat').textContent=navigator.bluetooth?'Bluetooth diretto · Nessuna configurazione Wi-Fi':'Web Bluetooth non disponibile in questo browser. Prova la modalità dimostrativa.';
+ $('settingsDescription').textContent=demo?'Le modifiche valgono soltanto per il robot virtuale. Nessuna impostazione viene inviata all’ESP32.':'Le impostazioni salvate rimangono nella memoria dell’ESP32.';
+ $('saveConfig').textContent=demo?'Salva nella demo':'Salva nell’ESP32';
+ $('configHelp').textContent=demo?'Prova le impostazioni sul robot virtuale. I valori salvati valgono solo fino all’uscita dalla dimostrazione.':'Modifica i valori a robot fermo. Applica per prova invia i valori senza salvarli; Salva nell’ESP32 li conserva anche dopo lo spegnimento.';
  refresh();
 }
+function resetSession(){
+ if(pending){clearTimeout(pending.timer);pending.reject(Error('Sessione terminata'));pending=null}
+ clearInterval(virtualTimer);virtualTimer=null;virtual=null;clearTimeout(steerTimer);manualHeld=false;manualAngle=0;manualSent=0;calibrationRun=null;
+ simStop();run=null;drawing=false;points=[];history=[];future=[];scaleBase=null;name='Nuovo percorso';area=[300,200];cfg={...defaults};fillConfig();$('cfgStatus').textContent='Valori iniziali';$('calState').textContent='Pronta';$('areaW').value=300;$('areaH').value=200;$('scale').value=100;$('scaleLabel').textContent='100%';$('showPlan').checked=false;
+ status={state:'offline',stock:-1,col:1,total:0,job:0,done:0,target:0,home:0,e:0,c:0,mode:0,fault:'-'};emptyShown=false;lastFault='';configBusy=false;stale=false;replan();
+}
+function enterDemo(){
+ if(connected||connecting)return;
+ resetSession();demo=true;connected=true;virtual={...status,state:'idle',stock:CAP,home:1,config:{...defaults},saved:{...defaults}};
+ virtualTimer=setInterval(()=>{if(!demo||!virtual||virtual.state!=='run')return;
+  virtual.stock--;virtual.total++;virtual.done++;virtual.e=1-virtual.e;virtual.col=Math.min(7,Math.floor((CAP-virtual.stock)/19)+1);virtual.c=virtual.stock%19===0?1:0;
+  if(virtual.mode===1&&virtual.done>=virtual.target){virtual.state='idle';virtual.mode=0}
+  if(!virtual.stock)virtual.state='empty';virtualStatus();
+ },120);
+ virtualStatus();showConn();nav('dashboard');toast('Dimostrazione attiva · nessun Bluetooth');
+}
+function exitDemo(){
+ if(!demo)return;
+ connected=false;demo=false;if(modalResolve)closeModal(false);resetSession();showConn();nav('home');
+}
+function virtualStatus(){
+ if(!demo||!virtual)return;
+ const v=virtual;handleLine('S '+[v.state,v.stock,v.col,v.total,v.job,v.done,v.target,v.home,v.e,v.c,v.mode,'-'].join(' '));
+}
+function demoSend(line){
+ if(!demo||!virtual)return Promise.reject(Error('Dimostrazione terminata'));
+ const v=virtual,[cmd,a,b,c]=line.split(' ');let ack=cmd;
+ switch(cmd){
+  case 'PING':return Promise.resolve();
+  case 'STATUS':virtualStatus();return Promise.resolve();
+  case 'GET':Object.entries(v.config).forEach(([key,val])=>handleLine('C '+key+' '+val));ack='CONFIG';break;
+  case 'SET':v.config[a]=Number(b);ack='SET '+a;break;
+  case 'SAVE':v.saved={...v.config};break;
+  case 'LOAD':v.config={...v.saved};break;
+  case 'DEFAULT':v.config={...defaults};break;
+  case 'RUN':v.job=Number(a);v.target=Number(c);v.done=0;v.mode=1;v.state='run';break;
+  case 'MAN':v.mode=2;v.state='run';break;
+  case 'PAUSE':if(v.state==='run')v.state='paused';break;
+  case 'RESUME':if(v.state==='paused')v.state='run';break;
+  case 'CANCEL':case 'ENDMAN':v.state='idle';v.mode=0;break;
+  case 'FULL':v.stock=CAP;v.col=1;v.state=v.mode===1&&v.done<v.target?'run':'idle';if(v.mode===2)v.mode=0;break;
+  case 'HOME':v.home=1;v.state='idle';v.stock=-1;break;
+  case 'INDEX':v.col=v.col%7+1;v.c=1-v.c;v.stock=-1;break;
+  case 'REVERSE':v.home=0;v.stock=-1;v.state='idle';break;
+ }
+ handleLine('A '+ack);virtualStatus();return Promise.resolve();
+}
+$('enterDemo').onclick=enterDemo;$('exitDemo').onclick=exitDemo;
 async function connect(){
+ if(demo)return;
  if(connected){if(await modal('Disconnettere il robot?','La macchina verrà fermata e il percorso rimarrà in pausa, se possibile.',{ok:'Disconnetti',cancel:'Resta connesso',icon:'⌁'})){try{await send('PAUSE')}catch{}device?.gatt?.disconnect()}return}
  if(connecting)return;
  if(!navigator.bluetooth){await modal('Browser non compatibile','Usa Chrome su Android o un browser desktop compatibile con Web Bluetooth, su HTTPS. Su iPhone/iPad il normale Chrome non offre necessariamente Web Bluetooth.',{cancel:false,icon:'!'});return}
@@ -72,20 +134,23 @@ async function connect(){
   connected=true;stale=false;lastStatusAt=Date.now();lastFault='';emptyShown=false;writeChain=Promise.resolve();
   await send('PING');await send('STATUS');heartbeat=setInterval(()=>{if(!connected)return;send('PING').catch(()=>{});if(Date.now()-lastStatusAt>Math.max(3000,cfg.watchdog+800)){stale=true;showConn();}},400);
   try{await getConfig()}catch(e){toast('Configurazione non letta: '+e.message)}
-  toast('Robot collegato via Bluetooth');if(page==='home')nav('designer');
+  connecting=false;showConn();toast('Robot collegato via Bluetooth');nav('dashboard');
  }catch(e){if(device?.gatt?.connected)device.gatt.disconnect();disconnected();if(e.name!=='NotFoundError')toast('Connessione non riuscita: '+e.message)}
  finally{connecting=false;showConn()}
 }
 function disconnected(){
+ if(demo)return;
+ if(modalResolve)closeModal(false);
  clearInterval(heartbeat);heartbeat=null;connected=false;stale=false;manualHeld=false;rx=null;tx=null;recv='';
  if(pending){clearTimeout(pending.timer);pending.reject(Error('Bluetooth disconnesso'));pending=null}
  if(run){run.hold=true;run.recover=true;run.refilling=false;run.resuming=false;persistRun();}
  if(calibrationRun){calibrationRun=null;$('calState').textContent='Test interrotto'}
- status={...status,state:'offline'};showConn();if(!connecting)toast('Bluetooth disconnesso. Il robot si arresta.');
+ resetSession();showConn();nav('home');if(!connecting)toast('Bluetooth disconnesso. Il robot si arresta.');
 }
 $('connect').onclick=connect;$('connection').onclick=connect;
 const enc=new TextEncoder(),dec=new TextDecoder();
 function send(line){
+ if(demo)return demoSend(line);
  if(!connected||!rx)return Promise.reject(Error('Robot non connesso'));
  const char=rx,bytes=enc.encode(line+'\n');
  const work=async()=>{if(!connected||char!==rx)throw Error('Bluetooth disconnesso');for(let i=0;i<bytes.length;i+=18)await (char.writeValueWithResponse?char.writeValueWithResponse(bytes.slice(i,i+18)):char.writeValue(bytes.slice(i,i+18)));};
@@ -125,7 +190,7 @@ async function action(line,success){if(!connected||stale){toast('Connetti il rob
 async function getConfig(){
  cfgIncoming={};await request('GET','CONFIG',9000);
  if(!fields.every(f=>f[1] in cfgIncoming))throw Error('Configurazione incompleta');
- cfg={...cfgIncoming};fillConfig();replan();$('cfgStatus').textContent='Letti dal robot';return cfg;
+ cfg={...cfgIncoming};fillConfig();replan();$('cfgStatus').textContent=demo?'Valori dimostrativi':'Letti dal robot';return cfg;
 }
 function refresh(){
  const ready=connected&&!stale&&status.home===1&&status.stock>=0;
@@ -151,13 +216,14 @@ function stateLabel(s){return({offline:'Non connesso',idle:'Fermo',run:'In movim
 function snapshot(){return {name,width:area[0],height:area[1],points:points.map(p=>p.slice())}}
 function restore(s){points=s.points.map(p=>p.slice());name=s.name;area=[s.width,s.height];$('areaW').value=area[0];$('areaH').value=area[1];scaleBase=null;$('scale').value=100;$('scaleLabel').textContent='100%';replan()}
 function remember(){history.push(snapshot());if(history.length>50)history.shift();future=[];scaleBase=null}
-function dirtyDraft(){saveStorage(storeKey,points.length>1?snapshot():null)}
-function setProject(s){history=[];future=[];simStop();restore(s);nav('editor')}
+function draftKey(){return demo?storeKey+'.demo':storeKey}
+function dirtyDraft(){saveStorage(draftKey(),points.length>1?snapshot():null)}
+function setProject(s){if(!connected||connecting)return;history=[];future=[];simStop();$('showPlan').checked=false;restore(s);nav('editor')}
 $('newPath').onclick=()=>setProject({name:'Nuovo percorso',width:300,height:200,points:[]});
 $('importPath').onclick=()=>$('pathFile').click();
 $('pathFile').onchange=async()=>{const f=$('pathFile').files[0];$('pathFile').value='';if(!f)return;try{if(f.size>1000000)throw Error('File troppo grande');setProject(P.parse(await f.text()));dirtyDraft();toast('Percorso importato')}catch(e){modal('File non valido',e.message,{cancel:false,style:'warn',icon:'!'})}};
 $('restoreDraft').onclick=async()=>{
- const saved=readStorage(runKey),draft=readStorage(storeKey);
+ const saved=demo?null:readStorage(runKey),draft=readStorage(draftKey());
  if(saved?.project&&await modal('Recuperare il percorso interrotto?','Il disegno e la sequenza inviata sono salvati. Per riprendere il movimento serve la stessa sessione ESP32 e devi verificare la posizione fisica del robot.',{ok:'Recupera',cancel:'Solo disegno',icon:'↺'})){
   try{setProject(saved.project);if(!Array.isArray(saved.segments)||!saved.segments.length)throw Error('Sequenza non valida');run={...saved,hold:true,recover:true,sending:false};updateEditor();toast('Percorso recuperato. Connetti il robot e verifica la posizione.');return}catch(e){toast('Ripristino non disponibile')}
  }
@@ -179,24 +245,25 @@ function updateEditor(){
  if(!plan.warnings.length&&count){const d=document.createElement('div');d.className='warning good';d.textContent='✓ Traiettoria stimata pronta';$('warnings').append(d)}
  const done=run?run.completed:0,pct=count?Math.min(100,Math.round(done/count*100)):0;
  $('runBar').style.width=pct+'%';$('runProgress').textContent=done+' / '+count;$('runPercent').textContent=pct+'%';
- $('startPath').disabled=!!run||!connected||stale||!status.home||status.stock<=0||status.state!=='idle'||!count||plan.invalid;
+ $('startPath').disabled=!!run||!connected||stale||!status.home||status.stock<=0||status.state!=='idle'||!count||plan.invalid||(!demo&&plan.blocked);
  $('startPath').classList.toggle('hidden',!!run);
  $('runTitle').textContent=run?(run.hold?'Percorso in pausa':'Creazione in corso'):'Pronto a partire?';
  $('runBadge').textContent=run?(run.hold?'In pausa':stateLabel(status.state)):'In attesa';$('runBadge').className='tag '+(run?(run.hold?'gold':'green'):'');
- $('runHelp').textContent=run?(status.state==='empty'?'Ricarica tutte le colonne del carosello.':run.recover?'Verifica la posizione del robot prima di riprendere.':'Il robot sta seguendo la sequenza di movimenti.'):'Posiziona il robot sulla partenza, orientandolo come la freccia verde.';
+ $('startPath').textContent=demo?'▶ Avvia prova virtuale':'▶ Avvia percorso';
+ $('runHelp').textContent=run?(status.state==='empty'?'Ricarica tutte le colonne del carosello.':run.recover?'Verifica la posizione del robot prima di riprendere.':'Il robot sta seguendo la sequenza di movimenti.'):plan.blocked&&!demo?'Questo percorso supera i limiti stimati del robot. Ingrandiscilo, correggi le curve o calibra lo sterzo prima di avviarlo.':demo?'Avvia una prova virtuale senza inviare comandi Bluetooth.':'Posiziona il robot sulla partenza, orientandolo come la freccia verde.';
  $('pausePath').textContent=run&&status.state==='empty'?'↻ Ricarica':run?.hold?'▶ Riprendi':'Ⅱ Pausa';$('pausePath').disabled=!run||!connected||stale;$('cancelPath').disabled=!run;
  $('board').style.cursor=run?'default':'crosshair';
 }
 $('undo').onclick=()=>{if(!history.length||run)return;future.push(snapshot());restore(history.pop());dirtyDraft()};
 $('redo').onclick=()=>{if(!future.length||run)return;history.push(snapshot());restore(future.pop());dirtyDraft()};
-$('clear').onclick=()=>{if(run)return;remember();points=[];replan();saveStorage(storeKey,null)};
+$('clear').onclick=()=>{if(run)return;remember();points=[];replan();saveStorage(draftKey(),null)};
 function changeArea(){if(run)return;let w=P.clamp(Number($('areaW').value)||300,50,2000),h=P.clamp(Number($('areaH').value)||200,50,2000);remember();area=[w,h];$('areaW').value=w;$('areaH').value=h;sizeBoard();replan();dirtyDraft()}
 $('areaW').onchange=changeArea;$('areaH').onchange=changeArea;
 $('scale').onpointerdown=()=>{if(run)return;history.push(snapshot());future=[];scaleBase=points.map(p=>p.slice())};
 $('scale').oninput=()=>{if(run)return;if(!scaleBase){history.push(snapshot());future=[];scaleBase=points.map(p=>p.slice());}points=P.resize(scaleBase,Number($('scale').value)/100);$('scaleLabel').textContent=$('scale').value+'%';replan()};
 $('scale').onchange=()=>{scaleBase=null;$('scale').value=100;$('scaleLabel').textContent='100%';dirtyDraft()};
 $('fitPath').onclick=()=>{if(points.length<2||run)return;remember();points=P.fit(points,...area,.12);replan();dirtyDraft()};
-$('showPlan').onchange=renderBoard;
+$('showPlan').onchange=()=>{if(!$('showPlan').checked&&!run)simStop();renderBoard()};
 function sizeBoard(){
  const canvas=$('board'),wr=$('boardWrap'),r=wr.getBoundingClientRect();if(!r.width)return;
  const d=Math.min(devicePixelRatio||1,2),w=r.width,h=r.height;canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);
@@ -211,13 +278,19 @@ function renderBoard(){
  ctx.strokeStyle='#27394e';ctx.lineWidth=.65;const grid=[5,10,20,50,100,200].find(n=>n*s>=18)||500;$('gridLabel').textContent='Griglia '+grid+' cm';
  ctx.beginPath();for(let i=0;i<=area[0]+.001;i+=grid){ctx.moveTo(x+i*s,y);ctx.lineTo(x+i*s,y+area[1]*s)}for(let i=0;i<=area[1]+.001;i+=grid){ctx.moveTo(x,y+i*s);ctx.lineTo(x+area[0]*s,y+i*s)}ctx.stroke();
  ctx.strokeStyle='#435d7c';ctx.strokeRect(x,y,area[0]*s,area[1]*s);
- pathLine(ctx,points,p=>x+p[0]*s,p=>y+p[1]*s,drawing?'#8fbdff':'#8c9eb7',drawing?3:2,drawing?[]:[4,5]);
+ // The drawing is never replaced by the robot's estimated movement.
+ pathLine(ctx,points,p=>x+p[0]*s,p=>y+p[1]*s,'#80b8ff',3);
+ if(!drawing&&!$('showPlan').checked&&plan.desired.length){
+  ctx.fillStyle='#b4d7ff';
+  for(let i=1;i<plan.desired.length;i++){const a=plan.desired[i-1],p=plan.desired[i],h=Math.atan2(p[1]-a[1],p[0]-a[0]);ctx.save();ctx.translate(x+p[0]*s,y+p[1]*s);ctx.rotate(h);ctx.fillRect(-Math.max(1,s*.28),-Math.max(2,s*1.1),Math.max(2,s*.56),Math.max(4,s*2.2));ctx.restore()}
+ }
  if(!drawing&&$('showPlan').checked&&plan.predicted.length){
   const pp=plan.predicted,n=run?run.completed:simPos>=0?simPos:0;
   pathLine(ctx,pp,p=>x+p.x*s,p=>y+p.y*s,'#295992',2);
   for(let i=1;i<pp.length;i++){const p=pp[i];ctx.save();ctx.translate(x+p.x*s,y+p.y*s);ctx.rotate(p.h);ctx.fillStyle=i<=n?'#5cdda4':'#6a9cfa';ctx.fillRect(-Math.max(1.2,s*.32),-Math.max(2.4,s*1.35),Math.max(2.4,s*.64),Math.max(4.8,s*2.7));ctx.restore()}
   const r=pp[Math.min(n,pp.length-1)];if(n>0||run||simPos>=0){ctx.save();ctx.translate(x+r.x*s,y+r.y*s);ctx.rotate(r.h);ctx.fillStyle='#1b65ca';ctx.strokeStyle='#b8dbff';ctx.lineWidth=1.5;const len=Math.max(16,Math.min(45,cfg.length*s)),wid=Math.max(12,Math.min(28,cfg.width*s));ctx.fillRect(-len*.15,-wid/2,len,wid);ctx.strokeRect(-len*.15,-wid/2,len,wid);ctx.fillStyle='white';ctx.beginPath();ctx.moveTo(len*.7,0);ctx.lineTo(len*.44,-4);ctx.lineTo(len*.44,4);ctx.fill();ctx.restore()}
  }
+ if(!drawing&&$('showPlan').checked)pathLine(ctx,points,p=>x+p[0]*s,p=>y+p[1]*s,'#d7eaff',2,[5,5]);
  if(points.length){const a=points[0],e=points.at(-1),xx=x+a[0]*s,yy=y+a[1]*s,hg=points.length>1?Math.atan2(points[1][1]-a[1],points[1][0]-a[0]):0;ctx.save();ctx.translate(xx,yy);ctx.rotate(plan.steps.length?plan.heading:hg);ctx.fillStyle='#59daa7';ctx.beginPath();ctx.moveTo(15,0);ctx.lineTo(-7,-8);ctx.lineTo(-4,0);ctx.lineTo(-7,8);ctx.closePath();ctx.fill();ctx.restore();ctx.beginPath();ctx.arc(x+e[0]*s,y+e[1]*s,4.5,0,Math.PI*2);ctx.fillStyle='#ffba72';ctx.fill()}
 }
 function eventPoint(e){const r=$('board').getBoundingClientRect();return [P.clamp((e.clientX-r.left-layout.x)/layout.s,0,area[0]),P.clamp((e.clientY-r.top-layout.y)/layout.s,0,area[1])]}
@@ -226,15 +299,15 @@ $('board').addEventListener('pointermove',e=>{if(!drawing)return;const events=e.
 function finishDraw(){if(!drawing)return;drawing=false;replan();dirtyDraft()}
 $('board').addEventListener('pointerup',finishDraw);$('board').addEventListener('pointercancel',finishDraw);
 function simStop(){clearInterval(simTimer);simTimer=null;simPos=-1;$('simBtn').textContent='▷ Simula'}
-$('simBtn').onclick=()=>{if(run)return;if(simTimer){simStop();renderBoard();return}if(!plan.steps.length){toast('Disegna un percorso prima di simulare');return}simPos=0;$('simBtn').textContent='■ Ferma simulazione';const step=Math.max(1,Math.ceil(plan.steps.length/180));simTimer=setInterval(()=>{simPos=Math.min(plan.steps.length,simPos+step);renderBoard();if(simPos>=plan.steps.length){clearInterval(simTimer);simTimer=null;$('simBtn').textContent='▷ Simula';toast('Simulazione completata')}},45)};
-function persistRun(){if(run){const {sending,...r}=run;saveStorage(runKey,r)}else saveStorage(runKey,null)}
+$('simBtn').onclick=()=>{if(run)return;if(simTimer){simStop();renderBoard();return}if(!plan.steps.length){toast('Disegna un percorso prima di simulare');return}simPos=0;$('showPlan').checked=true;$('simBtn').textContent='■ Ferma simulazione';const step=Math.max(1,Math.ceil(plan.steps.length/180));simTimer=setInterval(()=>{simPos=Math.min(plan.steps.length,simPos+step);renderBoard();if(simPos>=plan.steps.length){clearInterval(simTimer);simTimer=null;$('simBtn').textContent='▷ Simula';toast('Simulazione completata')}},45)};
+function persistRun(){if(demo)return;if(run){const {sending,...r}=run;saveStorage(runKey,r)}else saveStorage(runKey,null)}
 function newJobId(){return Math.floor(Math.random()*2000000000)+1}
 $('startPath').onclick=async()=>{
- if(!plan.steps.length||run||!connected||status.state!=='idle'||status.stock<=0)return;
- const message='Posiziona il robot sul punto verde e orientalo secondo la freccia. Controlla che l’intero spazio sia libero.\n'+plan.steps.length+' domino previsti.'+(plan.warnings.length?'\n\n'+plan.warnings.join('\n'):'');
- if(!await modal('Pronto a creare?',message,{ok:'Avvia il robot',cancel:'Annulla',icon:'▷',style:plan.warnings.length?'warn':'success'}))return;
+ if(!plan.steps.length||plan.invalid||(!demo&&plan.blocked)||run||!connected||status.state!=='idle'||status.stock<=0)return;
+ const message=demo?'Il percorso sarà eseguito soltanto dal robot virtuale. Nessun dispositivo sarà contattato.': 'Posiziona il robot sul punto verde e orientalo secondo la freccia. Controlla che l’intero spazio sia libero.\n'+plan.steps.length+' domino previsti.'+(plan.warnings.length?'\n\n'+plan.warnings.join('\n'):'');
+ if(!await modal('Pronto a creare?',message,{ok:demo?'Avvia dimostrazione':'Avvia il robot',cancel:'Annulla',icon:'▷',style:plan.warnings.length?'warn':'success'}))return;
  if(!connected||stale||status.state!=='idle')return toast('Robot non pronto.');
- simStop();run={project:snapshot(),segments:plan.segments.map(s=>({...s})),total:plan.steps.length,completed:0,index:0,before:0,job:0,hold:false,recover:false,sending:false,started:Date.now()};persistRun();updateEditor();await nextSegment();
+ simStop();$('showPlan').checked=true;run={project:snapshot(),segments:plan.segments.map(s=>({...s})),total:plan.steps.length,completed:0,index:0,before:0,job:0,hold:false,recover:false,sending:false,started:Date.now()};persistRun();updateEditor();await nextSegment();
 };
 async function nextSegment(){
  if(!run||run.hold||run.sending||!connected||stale||status.state!=='idle')return;
@@ -264,7 +337,7 @@ function processRun(){
 function finishRun(){
  if(!run)return;const r=run;run=null;persistRun();simPos=r.total;updateEditor();renderBoard();
  const duration=Math.max(0,Math.round((Date.now()-r.started)/1000));
- modal('Missione completata!','Il robot ha completato '+r.total+' cicli di posa in '+Math.floor(duration/60)+' min '+duration%60+' s. Rimuovi delicatamente il robot e preparati a dare il via allo spettacolo!',{ok:'Fantastico!',cancel:false,style:'success',icon:'✓'});
+ modal(demo?'Dimostrazione completata!':'Missione completata!',demo?'Il robot virtuale ha completato '+r.total+' cicli di posa. Nessun comando è stato inviato alla macchina.':'Il robot ha completato '+r.total+' cicli di posa in '+Math.floor(duration/60)+' min '+duration%60+' s. Rimuovi delicatamente il robot e preparati a dare il via allo spettacolo!',{ok:'Fantastico!',cancel:false,style:'success',icon:'✓'});
 }
 $('pausePath').onclick=async()=>{
  if(!run||!connected)return;
@@ -313,7 +386,7 @@ $('forward').addEventListener('keydown',e=>{if((e.key===' '||e.key==='Enter')&&!
 $('liveStop').onclick=()=>{releaseManual();action('PAUSE','Robot in pausa')};
 $('endManual').onclick=async()=>{if(await modal('Terminare la guida?','Il robot completerà il ciclo di posa o il riallineamento del carosello in corso e poi si fermerà. Verifica che lo spazio sia libero.',{ok:'Completa e termina',cancel:'Annulla',icon:'✓'}))await action('ENDMAN','Conclusione guida in corso')};
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&connected){releaseManual();if(run){run.hold=true;persistRun()}send('PAUSE').catch(()=>{})}});
-window.addEventListener('pagehide',()=>{if(connected){releaseManual();send('PAUSE').catch(()=>{})}persistRun()});
+window.addEventListener('pagehide',()=>{if(connected){releaseManual();send('PAUSE').catch(()=>{})}if(run)persistRun()});
 async function unloaded(kind){
  const msg=kind==='HOME'?'Rimuovi completamente il carosello e lascia il meccanismo libero. Il motore farà un ciclo di allineamento.':kind==='INDEX'?'Monta il carosello vuoto, tieni le mani lontane e verifica che abbia spazio per ruotare. Il conteggio attuale verrà azzerato.':'Rimuovi completamente il carosello. Il motore farà un ciclo in retromarcia, poi dovrai riallinearlo prima di posare domino.';
  if(await modal('Test del robot',msg,{ok:'Esegui test',cancel:'Annulla',style:'warn',icon:'!'}))await action(kind,'Test avviato');
@@ -366,11 +439,11 @@ function fieldValues(){return validateConfig(Object.fromEntries(fields.map(f=>[f
 async function applyConfig(save){
  if(!connected||stale||configBusy)return;
  let values;try{values=fieldValues()}catch(e){toast(e.message);return}
- if(!await modal(save?'Salvare la configurazione?':'Applicare i nuovi valori?','Il robot deve essere fermo. Le modifiche ai servo possono produrre piccoli movimenti: tieni libero il meccanismo.'+(save?' I valori resteranno nella memoria dell’ESP32.':''),{ok:save?'Salva nell’ESP32':'Applica',cancel:'Annulla',icon:'⚙'}))return;
+ if(!await modal(save?'Salvare la configurazione?':'Applicare i nuovi valori?','Il robot deve essere fermo. Le modifiche ai servo possono produrre piccoli movimenti: tieni libero il meccanismo.'+(save?(demo?' I valori resteranno nella sessione virtuale.':' I valori resteranno nella memoria dell’ESP32.'):''),{ok:save?(demo?'Salva nella demo':'Salva nell’ESP32'):'Applica',cancel:'Annulla',icon:'⚙'}))return;
  configBusy=true;refresh();try{
   for(const [,key] of fields)if(values[key]!==cfg[key])await request('SET '+key+' '+values[key],'SET '+key);
   if(save)await request('SAVE','SAVE');
-  await getConfig();$('cfgStatus').textContent=save?'Salvati nell’ESP32':'Applicati, non salvati';toast(save?'Impostazioni salvate nella macchina':'Valori applicati per prova');
+  await getConfig();$('cfgStatus').textContent=save?(demo?'Salvati nella demo':'Salvati nell’ESP32'):'Applicati, non salvati';toast(save?(demo?'Impostazioni salvate nella demo':'Impostazioni salvate nella macchina'):'Valori applicati per prova');
  }catch(e){toast(e.message);try{await getConfig()}catch{}}finally{configBusy=false;refresh()}
 }
 $('applyConfig').onclick=()=>applyConfig(false);$('saveConfig').onclick=()=>applyConfig(true);
@@ -403,4 +476,4 @@ createSettings();fillConfig();buildGallery();heroArt();
 drawMini($('newArt'),P.preset('M5 70 C30 5 65 96 100 22'),'#8ebcff','#1a355a');
 drawMini($('galleryArt'),P.preset(P.templates[0][1]),'#73e5b7','#1b403e');
 drawMini($('importArt'),P.preset('M10 80 V20 H65 L90 45 V80 H10 M65 20 V45 H90'),'#ffcc8d','#493b36');
-showConn();nav(location.hash.slice(1)||'home');
+showConn();nav('home');

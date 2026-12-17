@@ -5,7 +5,7 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const server=http.createServer((req,res)=>{
  const file=path.join(root,new URL(req.url,'http://localhost').pathname==='/'?'index.html':new URL(req.url,'http://localhost').pathname);
- fs.readFile(file,(err,b)=>{if(err){res.writeHead(404);res.end();return}const ext=path.extname(file);res.setHeader('content-type',({' .html':'text/html','.html':'text/html','.js':'application/javascript','.css':'text/css','.ino':'text/plain'})[ext]||'text/plain');res.end(b)});
+ fs.readFile(file,(err,b)=>{if(err){res.writeHead(404);res.end();return}const ext=path.extname(file);res.setHeader('content-type',({' .html':'text/html','.html':'text/html','.js':'application/javascript','.css':'text/css','.ino':'text/plain','.png':'image/png'})[ext]||'text/plain');res.end(b)});
 });
 const values={speed:120,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,steerInvert:0,settle:180,neutral:91,spin:105,bump:78,bumpMs:170,bumpWait:100,post:300,debounce:15,polE:0,polC:0,cycleMax:6000,indexMax:5000,watchdog:1800,spacing:3,wheelbase:20,width:20,length:32,radiusL:40,radiusR:40,offset:16,trim:0};
 (async()=>{
@@ -28,7 +28,7 @@ const values={speed:120,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,
   tx.startNotifications=async()=>tx;
   const gatt={connected:true,connect:async()=>gatt,disconnect:()=>{gatt.connected=false;clearInterval(tick);dev.dispatchEvent(new Event('gattserverdisconnected'))},getPrimaryService:async()=>({getCharacteristic:async id=>id.startsWith('3de10002')?rx:tx})};
   dev.gatt=gatt;dev.name='Carlo.Mes Domino Studio';
-  Object.defineProperty(navigator,'bluetooth',{value:{requestDevice:async()=>dev},configurable:true});
+  window.bleRequests=0;Object.defineProperty(navigator,'bluetooth',{value:{requestDevice:async()=>{window.bleRequests++;return dev}},configurable:true});
   setInterval(()=>{if(gatt.connected)status()},600);
  },values);
  const page=await context.newPage(),errors=[];
@@ -36,8 +36,29 @@ const values={speed:120,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,
  await page.goto('http://127.0.0.1:'+server.address().port);
  await page.locator('#connect').waitFor();
  assert.equal(await page.title(),'Carlo.Mes Domino Studio');
+ assert.equal(await page.locator('#dashboard').isVisible(),false);
+ await page.evaluate(()=>location.hash='#settings');
+ await page.waitForFunction(()=>location.hash==='#home');
+ assert.equal(await page.locator('#settings').isVisible(),false);
+ const qr=page.waitForEvent('download');await page.locator('a[download$="QR.png"]').click();assert.equal((await qr).suggestedFilename(),'CarloMes_DominoStudio_QR.png');
+ await page.locator('#enterDemo').click();await page.locator('#dashboard').waitFor({state:'visible'});
+ assert.equal(await page.evaluate(()=>window.bleRequests),0);
+ await page.locator('#dashboard [data-go="designer"]').click();await page.locator('#newPath').click();
+ assert.equal(await page.locator('#showPlan').isChecked(),false);
+ const demoRect=await page.locator('#board').boundingBox();
+ await page.mouse.move(demoRect.x+demoRect.width*.2,demoRect.y+demoRect.height*.5);await page.mouse.down();await page.mouse.move(demoRect.x+demoRect.width*.35,demoRect.y+demoRect.height*.5,{steps:10});await page.mouse.up();
+ await page.locator('#startPath').click();await page.locator('#modalOk').click();
+ await page.getByText('Dimostrazione completata!',{exact:true}).waitFor();await page.locator('#modalOk').click();
+ await page.locator('#gear').click();await page.locator('#cfg-speed').fill('140');await page.locator('#saveConfig').click();await page.locator('#modalOk').click();
+ await page.waitForFunction(()=>document.querySelector('#cfgStatus').textContent==='Salvati nella demo');
+ assert.equal(await page.evaluate(()=>window.bleRequests),0);
+ await page.locator('#exitDemo').click();await page.locator('#connect').waitFor();
+ assert.equal(await page.locator('#dashboard').isVisible(),false);
  await page.locator('#connect').click();
+ await page.locator('#dashboard').waitFor({state:'visible'});
+ await page.locator('#dashboard [data-go="designer"]').click();
  await page.locator('#designer').waitFor({state:'visible'});
+ assert.equal(await page.evaluate(()=>window.bleRequests),1);
  await page.locator('[data-go="gallery"]').click();
  assert.equal(await page.locator('.gallery-card').count(),12);
  await page.locator('.gallery-card').nth(1).click();
@@ -62,7 +83,7 @@ const values={speed:120,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,
  assert.equal(await page.locator('#cfg-speed').inputValue(),'120');await page.locator('#cfg-speed').fill('128');
  await page.locator('#saveConfig').click();await page.locator('#modalOk').click();
  await page.waitForFunction(()=>document.querySelector('#cfgStatus').textContent==='Salvati nell’ESP32');
- await page.setViewportSize({width:390,height:844});await page.locator('#settings [data-go="home"]').click();
+ await page.setViewportSize({width:390,height:844});await page.locator('#settings [data-go="dashboard"]').click();
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390);
  assert.deepEqual(errors,[]);
  console.log('OK: 12 preset, download/reimport TXT, disegno, annulla/ripristina, simulazione, BLE simulato (pausa/ripresa/fine), impostazioni, layout mobile.');
