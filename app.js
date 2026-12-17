@@ -13,6 +13,7 @@ let cfg={...defaults},cfgIncoming={},device=null,rx=null,tx=null,connected=false
 let status={state:'offline',stock:-1,col:1,total:0,job:0,done:0,target:0,home:0,e:0,c:0,mode:0,fault:'-'};
 let page='home',toastTimer=0,modalResolve=null,modalKind='',emptyShown=false,lastFault='',configBusy=false;
 let name='Nuovo percorso',points=[],area=[300,200],history=[],future=[],scaleBase=null,plan=P.plan([],cfg,area),drawing=false,layout=null,simPos=-1,simTimer=null,run=null;
+let calibrationRun=null;
 let manualHeld=false,manualAngle=0,manualSent=0,steerTimer=0;
 function readStorage(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}}
 function saveStorage(k,v){try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,JSON.stringify(v));}catch{/* storage may be unavailable */}}
@@ -34,13 +35,15 @@ const infos={
  estimate:['Stima e precisione','La simulazione usa distanza per ciclo e raggi di curvatura calibrati. Non misura la posizione reale né rileva ostacoli. Verifica fisicamente che la superficie sia libera e lascia spazio attorno all’intero percorso.'],
  manual:['Guida dal vivo','Tieni premuto Avanti per posare domino. Rilascia per mettere in pausa; tieni premuto nuovamente per riprendere. Usa lo sterzo anche mentre avanzi. Retromarcia di prova soltanto a carosello rimosso; richiede poi riallineamento.'],
  setup:['Primo avvio','Rimuovi il carosello PRIMA dell’allineamento dell’espulsore. Verifica gli switch, poi prova il carosello vuoto. Carica 19 domino in ognuna delle 7 colonne, senza spostare la posizione allineata. Conferma la ricarica. Se spegni la macchina, riallinea e ricarica prima di ripartire.'],
+ measurement:['Misurare la traiettoria','Per la linea misura da centro a centro la distanza fra primo e decimo domino: il sito la divide per nove. Nelle curve misura il raggio della traiettoria (dal centro del cerchio al centro delle tessere). I valori vengono proposti nei campi di configurazione; premi Salva nell’ESP32 per conservarli.'],
  diag:['Diagnostica','Gli stati dei due microswitch sono letti dall’ESP32 (attivo/inattivo, con antirimbalzo). Testa con motore fermo premendo a mano ogni switch, senza avvicinare le dita alle parti mobili. Stop mette in pausa; Annulla può richiedere un nuovo allineamento.']
 };
 document.querySelectorAll('[data-info]').forEach(b=>b.onclick=()=>modal(...infos[b.dataset.info],{cancel:false}));
 function nav(to){
  if(!document.getElementById(to)?.classList.contains('page'))to='home';
- if(run&&to!=='editor'&&page==='editor'){toast('Metti fine al percorso prima di cambiare pagina.');return}
- if(page==='live'&&to!=='live'&&connected&&status.mode===2&&status.state!=='empty'){releaseManual();send('PAUSE').catch(()=>{});toast('Termina la guida prima di cambiare pagina.');return}
+ if(run&&to!=='editor'&&page==='editor'){historyReplace(page);toast('Metti fine al percorso prima di cambiare pagina.');return}
+ if(calibrationRun&&to!=='settings'){historyReplace(page);toast('Completa o annulla la calibrazione prima di cambiare pagina.');return}
+ if(page==='live'&&to!=='live'&&connected&&status.mode===2&&status.state!=='empty'){releaseManual();send('PAUSE').catch(()=>{});historyReplace(page);toast('Termina la guida prima di cambiare pagina.');return}
  page=to;document.querySelectorAll('.page').forEach(p=>p.classList.toggle('hidden',p.id!==to));if(location.hash!=='#'+to)historyReplace(to);
  if(to==='editor'){requestAnimationFrame(()=>{sizeBoard();renderBoard()});updateEditor()}
  if(to==='designer')$('restoreDraft').classList.toggle('hidden',!readStorage(storeKey)&&!readStorage(runKey));
@@ -76,7 +79,8 @@ async function connect(){
 function disconnected(){
  clearInterval(heartbeat);heartbeat=null;connected=false;stale=false;manualHeld=false;rx=null;tx=null;recv='';
  if(pending){clearTimeout(pending.timer);pending.reject(Error('Bluetooth disconnesso'));pending=null}
- if(run){run.hold=true;run.recover=true;persistRun();}
+ if(run){run.hold=true;run.recover=true;run.refilling=false;run.resuming=false;persistRun();}
+ if(calibrationRun){calibrationRun=null;$('calState').textContent='Test interrotto'}
  status={...status,state:'offline'};showConn();if(!connecting)toast('Bluetooth disconnesso. Il robot si arresta.');
 }
 $('connect').onclick=connect;$('connection').onclick=connect;
@@ -111,7 +115,7 @@ function handleLine(line){
   const a=line.split(' ');if(a.length!==13)return;
   const nums=a.slice(2,12).map(Number);if(nums.some(n=>!Number.isFinite(n)))return;
   status={state:a[1],stock:nums[0],col:nums[1],total:nums[2],job:nums[3],done:nums[4],target:nums[5],home:nums[6],e:nums[7],c:nums[8],mode:nums[9],fault:a[12]};
-  lastStatusAt=Date.now();if(stale){stale=false;showConn()}processRun();refresh();maybeRefill();
+  lastStatusAt=Date.now();if(stale){stale=false;showConn()}processRun();processCalibration();refresh();maybeRefill();
   if(status.state==='fault'&&lastFault!==status.fault){lastFault=status.fault;toast(errorLabel(status.fault))}
   else if(status.state!=='fault')lastFault='';
  }
@@ -131,11 +135,12 @@ function refresh(){
  $('swE').textContent=connected?(status.e?'● Attivo':'○ Inattivo'):'—';$('swC').textContent=connected?(status.c?'● Attivo':'○ Inattivo'):'—';
  $('diagState').textContent=connected?stateLabel(status.state):'—';$('diagReady').textContent=ready?'Pronto':'Da allineare';
  $('setupState').textContent=ready?(status.stock===0?'Carosello esaurito, ricarica tutte le colonne.':'Meccanismo allineato. '+status.stock+' domino disponibili.'):'Rimuovi il carosello e allinea l’espulsore prima della posa.';
- const available=connected&&!stale&&!run;
+ const available=connected&&!stale&&!run&&!calibrationRun;
  const idle=['idle','empty','fault'].includes(status.state);
  ['homeTest','indexTest','reverse','testLeft','testCenter','testRight'].forEach(id=>$(id).disabled=!(available&&idle));
  $('settingsFull').disabled=$('refillLive').disabled=!(available&&status.home&&['idle','empty'].includes(status.state));
  $('diagPause').disabled=!connected||idle;$('diagResume').disabled=!connected||status.state!=='paused'||!!run;$('diagCancel').disabled=!connected||idle||!!run;
+ $('calLine').disabled=!(available&&ready&&status.state==='idle'&&status.stock>=10);$('calLeft').disabled=$('calRight').disabled=!(available&&ready&&status.state==='idle'&&status.stock>=12);
  $('forward').disabled=!(ready&&status.stock>0&&!run&&(status.state==='idle'||status.mode===2&&['run','index','paused'].includes(status.state)));
  $('liveStop').disabled=!connected||idle;$('endManual').disabled=!connected||status.mode!==2;$('liveSteer').disabled=!available||(!idle&&status.mode!==2);
  ['left','right','center'].forEach(id=>$(id).disabled=$('liveSteer').disabled);
@@ -146,7 +151,7 @@ function stateLabel(s){return({offline:'Non connesso',idle:'Fermo',run:'In movim
 function snapshot(){return {name,width:area[0],height:area[1],points:points.map(p=>p.slice())}}
 function restore(s){points=s.points.map(p=>p.slice());name=s.name;area=[s.width,s.height];$('areaW').value=area[0];$('areaH').value=area[1];scaleBase=null;$('scale').value=100;$('scaleLabel').textContent='100%';replan()}
 function remember(){history.push(snapshot());if(history.length>50)history.shift();future=[];scaleBase=null}
-function dirtyDraft(){if(points.length>1)saveStorage(storeKey,snapshot())}
+function dirtyDraft(){saveStorage(storeKey,points.length>1?snapshot():null)}
 function setProject(s){history=[];future=[];simStop();restore(s);nav('editor')}
 $('newPath').onclick=()=>setProject({name:'Nuovo percorso',width:300,height:200,points:[]});
 $('importPath').onclick=()=>$('pathFile').click();
@@ -217,7 +222,7 @@ function renderBoard(){
 }
 function eventPoint(e){const r=$('board').getBoundingClientRect();return [P.clamp((e.clientX-r.left-layout.x)/layout.s,0,area[0]),P.clamp((e.clientY-r.top-layout.y)/layout.s,0,area[1])]}
 $('board').addEventListener('pointerdown',e=>{if(run||!layout||e.button>0)return;e.preventDefault();simStop();const p=eventPoint(e);if(points.length&&P.dist(p,points.at(-1))*layout.s>30){toast('Continua dall’arrivo arancione oppure cancella il percorso.');return}remember();drawing=true;$('board').setPointerCapture(e.pointerId);if(!points.length)points.push(p);$('drawHint').classList.add('hidden');renderBoard()});
-$('board').addEventListener('pointermove',e=>{if(!drawing)return;for(const ev of e.getCoalescedEvents?.()||[e]){const pt=eventPoint(ev);if(points.length<12000&&P.dist(pt,points.at(-1))*layout.s>=2)points.push(pt)}renderBoard()});
+$('board').addEventListener('pointermove',e=>{if(!drawing)return;const events=e.getCoalescedEvents?.();for(const ev of events?.length?events:[e]){const pt=eventPoint(ev);if(points.length<12000&&P.dist(pt,points.at(-1))*layout.s>=2)points.push(pt)}renderBoard()});
 function finishDraw(){if(!drawing)return;drawing=false;replan();dirtyDraft()}
 $('board').addEventListener('pointerup',finishDraw);$('board').addEventListener('pointercancel',finishDraw);
 function simStop(){clearInterval(simTimer);simTimer=null;simPos=-1;$('simBtn').textContent='▷ Simula'}
@@ -241,10 +246,10 @@ async function nextSegment(){
 }
 function processRun(){
  if(!run||!connected)return;
- const r=run;if(status.state!=='empty')r.refilling=false;
+ const r=run;if(status.state!=='empty')r.refilling=false;if(status.state==='run'||status.state==='index')r.resuming=false;
  if(status.job===r.job&&r.job>0){
   r.completed=Math.min(r.total,r.before+status.done);persistRun();renderBoard();
-  if(status.state==='paused'||status.state==='empty'&&!r.refilling){r.hold=true;persistRun()}
+  if(status.state==='paused'&&!r.resuming||status.state==='empty'&&!r.refilling){r.hold=true;persistRun()}
   if(status.state==='fault'){r.hold=true;r.recover=true;persistRun()}
   const seg=r.segments[r.index];
   if(seg&&status.done>=seg.count&&['idle','empty'].includes(status.state)){
@@ -269,7 +274,7 @@ $('pausePath').onclick=async()=>{
  if((r.job!==0&&status.job!==r.job)||!status.home||status.stock<0||status.state==='fault'){toast('Sessione o posizione non certa. Annulla e riallinea il robot.');return}
  if(r.recover&&!await modal('Riprendere il percorso?','Verifica che il robot non sia stato spostato e che il meccanismo sia correttamente allineato.',{ok:'Riprendi',cancel:'Annulla',style:'warn',icon:'!'}))return;
  r.hold=false;r.recover=false;persistRun();
- if(status.state==='paused'){if(!await action('RESUME'))r.hold=true}
+ if(status.state==='paused'){r.resuming=true;if(!await action('RESUME')){r.hold=true;r.resuming=false;}}
  else if(status.state==='idle'&&status.done>=r.segments[r.index]?.count){r.before+=r.segments[r.index].count;r.index++;nextSegment()}
  else if(status.state==='idle'&&r.job===0)nextSegment();
  else if(status.state!=='run'&&status.state!=='index'){r.hold=true;toast('Lo stato del robot non permette la ripresa.')}
@@ -314,8 +319,31 @@ async function unloaded(kind){
  if(await modal('Test del robot',msg,{ok:'Esegui test',cancel:'Annulla',style:'warn',icon:'!'}))await action(kind,'Test avviato');
 }
 $('homeTest').onclick=()=>unloaded('HOME');$('indexTest').onclick=()=>unloaded('INDEX');$('reverse').onclick=()=>unloaded('REVERSE');
-$('diagPause').onclick=()=>action('PAUSE','Robot in pausa');$('diagResume').onclick=()=>action('RESUME','Test ripreso');$('diagCancel').onclick=()=>action('CANCEL','Test annullato');
+$('diagPause').onclick=()=>action('PAUSE','Robot in pausa');$('diagResume').onclick=()=>action('RESUME','Test ripreso');$('diagCancel').onclick=async()=>{if(await action('CANCEL','Test annullato')){calibrationRun=null;$('calState').textContent='Test annullato';refresh()}};
 $('testLeft').onclick=()=>send('STEER -100').catch(e=>toast(e.message));$('testCenter').onclick=()=>send('STEER 0').catch(e=>toast(e.message));$('testRight').onclick=()=>send('STEER 100').catch(e=>toast(e.message));
+async function calibrate(angle){
+ if(!connected||stale||status.state!=='idle'||calibrationRun||run)return;
+ const count=angle===0?10:12;
+ if(status.stock<count)return toast('Servono almeno '+count+' domino per la prova.');
+ if(!await modal('Calibrazione guidata','Disponi il robot in un’area libera e sufficientemente ampia. Verranno posati '+count+' domino '+(angle===0?'in linea retta.':'con sterzo massimo '+(angle<0?'a sinistra.':'a destra.')),{ok:'Avvia prova',cancel:'Annulla',icon:'↗'}))return;
+ const id=newJobId();calibrationRun={id,count,angle};$('calState').textContent='Prova in corso';refresh();
+ try{await request('RUN '+id+' '+angle+' '+count,'RUN')}catch(e){calibrationRun=null;$('calState').textContent='Prova non avviata';toast(e.message);refresh()}
+}
+async function processCalibration(){
+ const c=calibrationRun;if(!c)return;
+ if(status.state==='fault'){calibrationRun=null;$('calState').textContent='Prova interrotta';return}
+ if(status.job!==c.id)return;
+ $('calState').textContent=status.state==='paused'?'In pausa':status.done+'/'+c.count+' cicli';
+ if(status.done<c.count||!['idle','empty'].includes(status.state))return;
+ calibrationRun=null;$('calState').textContent='Misura il risultato';refresh();
+ const key=c.angle===0?'spacing':c.angle<0?'radiusL':'radiusR';
+ const input=await modal('Inserisci la misura',c.angle===0?'Misura in centimetri la distanza dal centro del primo al centro del decimo domino. Il valore verrà diviso per 9.':'Inserisci il raggio effettivo della curva in centimetri, misurato fino al centro dei domino.',{input:String(c.angle===0?cfg.spacing*9:cfg[key]),ok:'Calcola valore',cancel:'Annulla',icon:'↔'});
+ if(typeof input!=='string')return;
+ const measured=Number(input.replace(',','.')),value=Math.round((c.angle===0?measured/9:measured)*10)/10;
+ const f=fields.find(f=>f[1]===key);if(!Number.isFinite(value)||value<f[4]||value>f[5]){toast('Misura fuori intervallo.');return}
+ $('cfg-'+key).value=value;$('cfgStatus').textContent='Calibrazione da salvare';$('calState').textContent='Valore proposto: '+value+' cm';toast('Valore calcolato. Premi Salva nell’ESP32 per applicarlo.');
+}
+$('calLine').onclick=()=>calibrate(0);$('calLeft').onclick=()=>calibrate(-100);$('calRight').onclick=()=>calibrate(100);
 function createSettings(){
  for(const group of [...new Set(fields.map(f=>f[0]))]){
   const panel=document.createElement('div');panel.className='panel';const title=document.createElement('h3');title.textContent=group;panel.append(title);

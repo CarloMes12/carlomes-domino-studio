@@ -10,6 +10,7 @@ Telecomando e Designer di percorsi per il robot posa-domino. Web Bluetooth BLE, 
 - Usa Chrome su Android con Bluetooth e permessi attivi; in alternativa un browser desktop compatibile. Web Bluetooth richiede HTTPS o localhost. Chrome su iPad/iOS non offre in generale lo stesso supporto di Android: verificare la disponibilità effettiva di `navigator.bluetooth`.
 - Scarica [CarloMes_DominoStudio.ino](firmware/CarloMes_DominoStudio/CarloMes_DominoStudio.ino) dalla Home oppure dal repository.
 - Arduino IDE: installa il supporto schede **esp32 by Espressif Systems** (firmware progettato per Arduino-ESP32 2.x/3.x); seleziona **ESP32 Dev Module**, porta USB corretta e carica il file. Non occorrono librerie aggiuntive, token, SSID o password. Non modificare il sorgente.
+- Scarica o stampa il [QR code per il robot](qr-domino-studio.svg), che punta al sito Pages.
 - Accendi il robot, apri il sito e premi **Connetti robot**. Seleziona `Carlo.Mes Domino Studio`.
 
 ## Cablaggio
@@ -43,7 +44,7 @@ Il microswitch dell'espulsore misura cicli meccanici, non la presenza effettiva 
 
 ## Calibrazione
 
-Modifica ogni valore dalla pagina Impostazioni. **Applica per prova** invia i valori RAM; **Salva nell'ESP32** scrive nella memoria NVS. I valori vengono letti a ogni connessione e sono condivisi fra dispositivi. Esportazione/importazione della configurazione e ripristino sono disponibili.
+Nella sezione **Calibrazione guidata**, avvia una linea di 10 domino o una curva di 12 domino a sterzo massimo. Dopo la prova il sito chiede la misura e propone distanza media o raggio, da applicare e salvare. Modifica ogni valore dalla pagina Impostazioni. **Applica per prova** invia i valori RAM; **Salva nell'ESP32** scrive nella memoria NVS. I valori vengono letti a ogni connessione e sono condivisi fra dispositivi. Esportazione/importazione della configurazione e ripristino sono disponibili.
 
 Valori meccanici iniziali dalla versione V3 del progetto DIY Machines: PWM 120/255; centro 90°, escursione 40° per lato; neutro 91, rotazione 105, inversione 78, tempo inversione 170 ms, movimento dopo switch 300 ms. La geometria iniziale (3 cm per ciclo, 20 cm interasse, 20×32 cm corpo, 40 cm raggio minimo, 16 cm tra uscita e centro corpo) è **solo un'ipotesi da sostituire con misure reali**.
 
@@ -84,6 +85,6 @@ Tieni premuto Avanti per posare domino e rilascia per fermarti. Sterzo regolabil
 
 ## Test e limiti V1
 
-`node tests/planner.test.cjs` verifica il planner e il formato di importazione. Il codice non costituisce collaudo hardware; verificare sul banco prima di usare la macchina. Non sono inclusi sensori ToF, importazione SVG o componenti extra.
+`node tests/planner.test.cjs` verifica il planner e il formato di importazione. La compilazione Arduino-ESP32 3.3.5 per ESP32 Dev Module è riuscita (84% flash programma, 12% RAM statica). Il codice non costituisce collaudo hardware; verificare sul banco prima di usare la macchina. Non sono inclusi sensori ToF, importazione SVG o componenti extra.
 
 Meccanica e valori di riferimento: [DIY Machines – RC Domino Laying Machine](https://www.diymachines.co.uk/rc-domino-laying-machine), [repository originale](https://github.com/DIY-Machines/RC-Domino-Machine-V1). Firmware e interfaccia Carlo.Mes implementati separatamente. Documentazione: [Arduino-ESP32 LEDC](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/ledc.html), [Web Bluetooth](https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API).
