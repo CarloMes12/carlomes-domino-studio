@@ -13,12 +13,14 @@
 #include <Preferences.h>
 #include <esp_arduino_version.h>
 #include <math.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
 
 constexpr int ENA=25, IN1=26, IN2=27, STEER=18, CAROUSEL=19, SW_C=32, SW_E=33;
 constexpr int STACK=19, COLUMNS=7, CAPACITY=133;
 constexpr char SERVICE[]="3de10001-61ac-4f16-8732-ccad10260001";
-constexpr char RX[]="3de10002-61ac-4f16-8732-ccad10260001";
-constexpr char TX[]="3de10003-61ac-4f16-8732-ccad10260001";
+constexpr char RX_UUID[]="3de10002-61ac-4f16-8732-ccad10260001";
+constexpr char TX_UUID[]="3de10003-61ac-4f16-8732-ccad10260001";
 struct Param { const char *key; float value, def, lo, hi; bool integer; };
 #define P(k,v,l,h,i) {k,v,v,l,h,i}
 Param cfg[]={
@@ -122,6 +124,7 @@ void err(const char *s){char b[100];snprintf(b,sizeof(b),"E %s",s);say(b);}
 enum Stage {IDLE,SETTLE,EXIT_E,FIND_E,POST_E,BRAKE,INDEX_CLEAR,INDEX_FIND,INDEX_EXIT,INDEX_WAIT,INDEX_BUMP,EMPTY,FAULT};
 Stage stage=IDLE;
 enum JobMode {NONE,PATH,MANUAL,HOME,TEST_INDEX,REVERSE,REFILL};
+void enter(Stage s);
 JobMode mode=NONE;
 bool paused=false,homed=false,stockKnown=false,manualFinish=false;
 int stock=0,col=1,used=0,job=0,done=0,target=0,total=0;
@@ -231,7 +234,7 @@ void taskTick(){
 }
 bool configAllowed(){return stage==IDLE||stage==FAULT||stage==EMPTY;}
 void sendCfg(){
- for(auto &p:cfg){char b[55];snprintf(b,sizeof(b),"C %s %.4g",p.key,p.value);say(b);}ack("CONFIG");
+ for(auto &p:cfg){char b[55];snprintf(b,sizeof(b),"C %s %.4g",p.key,p.value);say(b);delay(10);}ack("CONFIG");
 }
 bool readInt(const char*s,int &out){if(!s)return false;char*e;long x=strtol(s,&e,10);if(*e||x<INT32_MIN||x>INT32_MAX)return false;out=(int)x;return true;}
 void command(char *line){
@@ -325,8 +328,8 @@ void setup(){
  BLEDevice::init("Carlo.Mes Domino Studio");
  BLEServer *server=BLEDevice::createServer();server->setCallbacks(new ServerCallbacks);
  BLEService *svc=server->createService(SERVICE);
- tx=svc->createCharacteristic(TX,BLECharacteristic::PROPERTY_NOTIFY);tx->addDescriptor(new BLE2902);
- BLECharacteristic *rx=svc->createCharacteristic(RX,BLECharacteristic::PROPERTY_WRITE);rx->setCallbacks(new RxCallbacks);
+ tx=svc->createCharacteristic(TX_UUID,BLECharacteristic::PROPERTY_NOTIFY);tx->addDescriptor(new BLE2902);
+ BLECharacteristic *rx=svc->createCharacteristic(RX_UUID,BLECharacteristic::PROPERTY_WRITE);rx->setCallbacks(new RxCallbacks);
  svc->start();BLEAdvertising *adv=BLEDevice::getAdvertising();adv->addServiceUUID(SERVICE);adv->setScanResponse(true);adv->start();
  lastPing=millis();
 }
