@@ -2,10 +2,10 @@
 const $=id=>document.getElementById(id),P=window.DominoPlanner,SERVICE='3de10001-61ac-4f16-8732-ccad10260001',RX='3de10002-61ac-4f16-8732-ccad10260001',TX='3de10003-61ac-4f16-8732-ccad10260001';
 const CAP=133,storeKey='carloMes.domino.draft.v1',runKey='carloMes.domino.run.v1';
 const fields=[
- ['Motore principale','speed','Velocità PWM',120,50,255,1],['Motore principale','smartSpeed','Velocità intelligente',1,0,1,1,'bool'],['Motore principale','curveSlow','Rallentamento massimo curve (%)',15,0,40,1],['Motore principale','motorInvert','Inverti direzione',0,0,1,1,'bool'],['Motore principale','ramp','Accelerazione (ms)',0,0,1000,10],['Motore principale','brake','Frenata (ms)',0,0,250,10],['Motore principale','post','Dopo scatto (ms)',300,30,1000,10],
+ ['Motore principale','speed','Velocità PWM',120,50,255,1],['Motore principale','smartSpeed','Velocità intelligente',1,0,1,1,'bool'],['Motore principale','curveSlow','Rallentamento massimo curve (%)',15,0,40,1],['Motore principale','motorInvert','Polarità motore (calibrazione)',0,0,1,1,'bool'],['Motore principale','ramp','Accelerazione (ms)',0,0,1000,10],['Motore principale','brake','Frenata (ms)',0,0,250,10],['Motore principale','post','Dopo scatto (ms)',300,30,1000,10],
  ['Sterzo','center','Centro servo (°)',90,45,135,1],['Sterzo','left','Escursione sinistra (°)',40,5,60,1],['Sterzo','right','Escursione destra (°)',40,5,60,1],['Sterzo','steerInvert','Inverti sterzo',0,0,1,1,'bool'],['Sterzo','settle','Attesa sterzo (ms)',180,0,1000,10],['Sterzo','trim','Correzione traiettoria (%)',0,-15,15,.5],
  ['Carosello','neutral','Servo neutro',91,80,100,1],['Carosello','spin','Rotazione servo',105,65,125,1],['Carosello','bump','Riallineamento inverso',78,65,125,1],['Carosello','bumpMs','Durata inversione (ms)',170,0,500,10],['Carosello','bumpWait','Pausa inversione (ms)',100,0,500,10],
- ['Microswitch e sicurezza','debounce','Antirimbalzo (ms)',15,3,80,1],['Microswitch e sicurezza','polE','Espulsore: attivo HIGH',0,0,1,1,'bool'],['Microswitch e sicurezza','polC','Carosello: attivo HIGH',0,0,1,1,'bool'],['Microswitch e sicurezza','cycleMax','Timeout ciclo (ms)',6000,1000,15000,100],['Microswitch e sicurezza','indexMax','Timeout carosello (ms)',5000,1000,15000,100],['Microswitch e sicurezza','watchdog','Timeout BLE (ms)',1800,800,4000,100],
+ ['Microswitch e sicurezza','debounce','Antirimbalzo (ms)',15,3,80,1],['Microswitch e sicurezza','polE','Espulsore: attivo HIGH',0,0,1,1,'bool'],['Microswitch e sicurezza','polC','Carosello: attivo HIGH',0,0,1,1,'bool'],['Microswitch e sicurezza','cycleMax','Timeout ciclo (ms)',15000,1000,15000,100],['Microswitch e sicurezza','indexMax','Timeout carosello (ms)',5000,1000,15000,100],['Microswitch e sicurezza','watchdog','Timeout BLE (ms)',1800,800,4000,100],
  ['Geometria e calibrazione','spacing','Distanza fra domino (cm)',3,.5,20,.1],['Geometria e calibrazione','wheelbase','Interasse (cm)',20,5,100,.1],['Geometria e calibrazione','width','Larghezza robot (cm)',20,5,100,.1],['Geometria e calibrazione','length','Lunghezza robot (cm)',32,10,150,.1],['Geometria e calibrazione','radiusL','Raggio minimo sinistro (cm)',40,5,500,.1],['Geometria e calibrazione','radiusR','Raggio minimo destro (cm)',40,5,500,.1],['Geometria e calibrazione','offset','Centro corpo davanti all’uscita (cm)',16,-60,60,.1]
 ];
 const defaults=Object.fromEntries(fields.map(f=>[f[1],f[3]]));
@@ -62,7 +62,8 @@ function buildCreations(){
 }
 $('clearCreations').onclick=async()=>{if(await modal('Cancellare l’archivio?','I percorsi di questo archivio saranno eliminati dal browser. I file TXT già scaricati e le statistiche del robot restano invariati.',{ok:'Cancella archivio',cancel:'Annulla',style:'warn'})){saveStorage(creationKey(),null);buildCreations()}};
 
-let manualHeld=false,manualAngle=0,manualSent=0,steerTimer=0;
+let manualDriving=false,manualStarting=false,manualStopping=false,manualAngle=0,steerInput=null,manualExitTarget=null,leavingManual=false;
+const DEMO_CYCLE_MS=7000,DEMO_INDEX_MS=2000;
 function readStorage(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}}
 function saveStorage(k,v){try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,JSON.stringify(v));}catch{/* storage may be unavailable */}}
 function toast(msg){$('toast').textContent=msg;$('toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').classList.remove('show'),3500)}
@@ -81,13 +82,13 @@ const infos={
  draw:['Disegna un percorso continuo','Il primo punto è la partenza; la freccia verde indica l’orientamento del robot. Disegna un unico tratto o continua dall’ultimo punto. Il tuo tratto resta invariato. Se una curva è troppo stretta, usa Adatta al robot per proporre un disegno con curve più dolci. Puoi annullare la modifica. Traiettoria robot mostra la stima fisica. Annulla e ripristina le modifiche con le frecce.'],
  scale:['Dimensioni reali','Le dimensioni sono in centimetri. Cambia l’area disponibile per la griglia, oppure usa Scala per ingrandire/ridurre il disegno. Adatta all’area lo centra mantenendo le proporzioni.'],
  estimate:['Stima e precisione','La simulazione usa distanza per ciclo e raggi di curvatura calibrati. Non misura la posizione reale né rileva ostacoli. Verifica fisicamente che la superficie sia libera e lascia spazio attorno all’intero percorso.'],
- manual:['Guida dal vivo','Tieni premuto Avanti per posare domino. Rilascia per mettere in pausa; tieni premuto nuovamente per riprendere. Usa lo sterzo anche mentre avanzi. Retromarcia di prova soltanto a carosello rimosso; richiede poi riallineamento.'],
+ manual:['Guida dal vivo','Tocca Avanti una volta: il robot continua ad avanzare anche quando sollevi il dito. Tieni premuto Sinistra o Destra per sterzare; al rilascio torna dritto. STOP ferma subito la macchina. Tocca Avanti per riprendere il ciclo sospeso. Non è prevista alcuna retromarcia.'],
  setup:['Primo avvio','Rimuovi il carosello PRIMA dell’allineamento dell’espulsore. Verifica gli switch, poi prova il carosello vuoto. Carica 19 domino in ognuna delle 7 colonne, senza spostare la posizione allineata. Conferma la ricarica. Se spegni la macchina, riallinea e ricarica prima di ripartire.'],
  measurement:['Misurare la traiettoria','Per la linea misura da centro a centro la distanza fra primo e decimo domino: il sito la divide per nove. Nelle curve misura il raggio della traiettoria (dal centro del cerchio al centro delle tessere). I valori vengono proposti nei campi di configurazione; premi Salva nell’ESP32 per conservarli.'],
  diag:['Diagnostica','Gli stati dei due microswitch sono letti dall’ESP32 (attivo/inattivo, con antirimbalzo). Testa con motore fermo premendo a mano ogni switch, senza avvicinare le dita alle parti mobili. Stop mette in pausa; Annulla può richiedere un nuovo allineamento.']
 };
 document.querySelectorAll('[data-info]').forEach(b=>b.onclick=()=>modal(...infos[b.dataset.info],{cancel:false}));
-function nav(to){
+function nav(to,allowManualExit=false){
  if(!document.getElementById(to)?.classList.contains('page'))to='home';
  if(!connected||connecting){to='home';}
  else if(to==='home')to='dashboard';
@@ -95,14 +96,14 @@ function nav(to){
 
  if(run&&to!=='editor'&&page==='editor'){historyReplace(page);toast('Metti fine al percorso prima di cambiare pagina.');return}
  if(calibrationRun&&to!=='settings'){historyReplace(page);toast('Completa o annulla la calibrazione prima di cambiare pagina.');return}
- if(page==='live'&&to!=='live'&&connected&&status.mode===2&&status.state!=='empty'){releaseManual();send('PAUSE').catch(()=>{});historyReplace(page);toast('Termina la guida prima di cambiare pagina.');return}
+ if(page==='live'&&to!=='live'&&connected&&!allowManualExit&&(manualDriving||manualStarting||manualStopping||status.mode===2&&['run','index','paused'].includes(status.state))){historyReplace(page);leaveManual(to);return}
  page=to;document.querySelectorAll('.page').forEach(p=>p.classList.toggle('hidden',p.id!==to));if(location.hash!=='#'+to)historyReplace(to);
  if(to==='editor'){requestAnimationFrame(()=>{sizeBoard();renderBoard()});updateEditor()}
  if(to==='gallery')buildGallery();
  if(to==='creations')buildCreations();
  if(to==='statistics'){updateStats();if(modernFirmware&&!demo)send('STATS').catch(()=>{})}
  if(to==='designer')$('restoreDraft').classList.toggle('hidden',!readStorage(draftKey())&&(demo||!readStorage(runKey)));
- if(to==='live')drawStock();window.scrollTo({top:0,behavior:'instant'});
+ if(to==='live'){drawStock();refresh()}window.scrollTo({top:0,behavior:'instant'});
 }
 function historyReplace(to){window.history.replaceState(null,'','#'+to)}
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>nav(b.dataset.go));$('gear').onclick=()=>nav('settings');
@@ -123,19 +124,41 @@ function showConn(){
 }
 function resetSession(){
  if(pending){clearTimeout(pending.timer);pending.reject(Error('Sessione terminata'));pending=null}
- clearInterval(virtualTimer);virtualTimer=null;virtual=null;clearTimeout(steerTimer);manualHeld=false;manualAngle=0;manualSent=0;calibrationRun=null;
+ clearInterval(virtualTimer);virtualTimer=null;virtual=null;manualDriving=false;manualStarting=false;manualStopping=false;manualAngle=0;steerInput=null;manualExitTarget=null;leavingManual=false;drawSteer();calibrationRun=null;
  simStop();run=null;drawing=false;rotation=0;configReady=false;modernFirmware=false;usage=null;wasEmpty=false;updateStats();points=[];history=[];future=[];scaleBase=null;name='Nuovo percorso';area=[300,200];cfg={...defaults};fillConfig();$('cfgStatus').textContent='Valori iniziali';$('calState').textContent='Pronta';$('areaW').value=300;$('areaH').value=200;$('scale').value=100;$('scaleLabel').textContent='100%';$('showPlan').checked=false;
  status={state:'offline',stock:-1,col:1,total:0,job:0,done:0,target:0,home:0,e:0,c:0,mode:0,fault:'-'};emptyShown=false;lastFault='';configBusy=false;stale=false;replan();
 }
 function enterDemo(){
  if(connected||connecting)return;
- resetSession();demo=true;connected=true;configReady=true;modernFirmware=true;usage={cycles:0,distanceMm:0,reloads:0,activeMs:0,cycleMs:1500,indexMs:1000};unlockAudio();virtual={...status,state:'idle',stock:CAP,home:1,config:{...defaults},saved:{...defaults}};
- virtualTimer=setInterval(()=>{if(!demo||!virtual||virtual.state!=='run')return;
-  virtual.stock--;virtual.total++;virtual.done++;usage.cycles++;usage.distanceMm+=Math.round(cfg.spacing*10);usage.activeMs+=usage.cycleMs;if(virtual.stock&&virtual.stock%19===0)usage.activeMs+=usage.indexMs;updateStats();virtual.e=1-virtual.e;virtual.col=Math.min(7,Math.floor((CAP-virtual.stock)/19)+1);virtual.c=virtual.stock%19===0?1:0;
-  if(virtual.mode===1&&virtual.done>=virtual.target){virtual.state='idle';virtual.mode=0}
-  if(!virtual.stock)virtual.state='empty';virtualStatus();
- },120);
- virtualStatus();showConn();nav('dashboard');toast('Dimostrazione attiva · nessun Bluetooth');
+ resetSession();demo=true;connected=true;configReady=true;modernFirmware=true;
+ usage={cycles:0,distanceMm:0,reloads:0,activeMs:0,cycleMs:DEMO_CYCLE_MS,indexMs:DEMO_INDEX_MS};
+ unlockAudio();virtual={...status,state:'idle',stock:CAP,home:1,config:{...defaults},saved:{...defaults},elapsed:0,lastTick:performance.now(),resumeState:'run',angle:0,manualFinish:false};
+ virtualTimer=setInterval(virtualTick,100);
+ virtualStatus();showConn();nav('dashboard');toast('Dimostrazione attiva · circa 7 secondi per domino');
+}
+function setVirtualState(state,reset=true){
+ const v=virtual;v.state=state;v.lastTick=performance.now();if(reset)v.elapsed=0;
+}
+function virtualTick(){
+ if(!demo||!virtual)return;
+ const v=virtual,now=performance.now(),dt=Math.max(0,now-v.lastTick);v.lastTick=now;
+ if(document.hidden||!['run','index'].includes(v.state))return;
+ v.elapsed+=Math.min(dt,250);
+ if(v.state==='index'){
+  if(v.elapsed<DEMO_INDEX_MS)return;
+  usage.activeMs+=DEMO_INDEX_MS;v.c=0;v.col=v.col%7+1;
+  if(v.mode===6||v.mode===1&&v.done>=v.target||v.mode===2&&v.manualFinish){v.mode=0;setVirtualState('idle')}
+  else setVirtualState('run');
+ }else{
+  if(v.elapsed<DEMO_CYCLE_MS)return;
+  if(v.stock<=0){setVirtualState('empty');virtualStatus();return}
+  v.stock--;v.total++;v.done++;usage.cycles++;usage.distanceMm+=Math.round(cfg.spacing*10);usage.activeMs+=DEMO_CYCLE_MS;v.e=1-v.e;
+  if(!v.stock)setVirtualState('empty');
+  else if((CAP-v.stock)%19===0){v.c=1;setVirtualState('index')}
+  else if(v.mode===1&&v.done>=v.target||v.mode===2&&v.manualFinish){v.mode=0;setVirtualState('idle')}
+  else setVirtualState('run');
+ }
+ updateStats();virtualStatus();
 }
 function exitDemo(){
  if(!demo)return;
@@ -156,15 +179,32 @@ function demoSend(line){
   case 'SAVE':v.saved={...v.config};break;
   case 'LOAD':v.config={...v.saved};break;
   case 'DEFAULT':v.config={...defaults};break;
-  case 'RUN':v.job=Number(a);v.target=Number(c);v.done=0;v.mode=1;v.state='run';break;
-  case 'MAN':v.mode=2;v.state='run';break;
-  case 'PAUSE':if(v.state==='run')v.state='paused';break;
-  case 'RESUME':if(v.state==='paused')v.state='run';break;
-  case 'CANCEL':case 'ENDMAN':v.state='idle';v.mode=0;break;
-  case 'FULL':if(v.stock<CAP){usage.reloads++;updateStats()}v.stock=CAP;v.col=1;v.state=v.mode===1&&v.done<v.target?'run':'idle';if(v.mode===2)v.mode=0;break;
-  case 'HOME':v.home=1;v.state='idle';v.stock=-1;break;
+  case 'RUN':v.job=Number(a);v.target=Number(c);v.done=0;v.mode=1;v.angle=Number(b);setVirtualState('run');break;
+  case 'MAN':
+   if(v.stock<=0||v.mode!==2&&v.state!=='idle')return Promise.reject(Error('Robot non pronto'));
+   v.angle=Number(a);v.manualFinish=false;
+   if(v.mode===2&&v.state==='paused')setVirtualState(v.resumeState,false);
+   else if(v.state==='idle'){v.job=0;v.done=0;v.target=0;v.mode=2;setVirtualState('run')}
+   break;
+  case 'STEER':v.angle=Number(a);break;
+  case 'PAUSE':
+   if(['run','index'].includes(v.state)){v.resumeState=v.state;setVirtualState('paused',false)}
+   if(v.mode===2)v.angle=0;
+   break;
+  case 'RESUME':if(v.state==='paused')setVirtualState(v.resumeState,false);break;
+  case 'CANCEL':setVirtualState('idle');v.mode=0;break;
+  case 'ENDMAN':
+   if(v.mode===2){v.manualFinish=true;if(v.state==='paused')setVirtualState(v.resumeState,false)}
+   break;
+  case 'FULL':
+   if(v.stock<CAP){usage.reloads++;updateStats()}
+   if(v.state==='empty'){v.stock=CAP;if(v.mode!==1||v.done>=v.target)v.mode=6;setVirtualState('index')}
+   else {v.stock=CAP;v.col=1;v.mode=0;setVirtualState('idle')}
+   break;
+  case 'HOME':v.home=1;setVirtualState('idle');v.stock=-1;break;
   case 'INDEX':v.col=v.col%7+1;v.c=1-v.c;v.stock=-1;break;
-  case 'REVERSE':v.home=0;v.stock=-1;v.state='idle';break;
+  case 'REVERSE':return Promise.reject(Error('Retromarcia non consentita'));
+
  }
  handleLine('A '+ack);virtualStatus();return Promise.resolve();
 }
@@ -183,7 +223,7 @@ async function connect(){
   rx=await svc.getCharacteristic(RX);tx=await svc.getCharacteristic(TX);
   recv='';tx.addEventListener('characteristicvaluechanged',onNotification);await tx.startNotifications();
   connected=true;stale=false;lastStatusAt=Date.now();lastFault='';emptyShown=false;writeChain=Promise.resolve();
-  await send('PING');await send('STATUS');heartbeat=setInterval(()=>{if(!connected)return;send('PING').catch(()=>{});if(Date.now()-lastStatusAt>Math.max(3000,cfg.watchdog+800)){stale=true;showConn();}},400);
+  await send('PING');await send('STATUS');heartbeat=setInterval(()=>{if(!connected)return;if(Date.now()-lastStatusAt>Math.max(3000,cfg.watchdog+800)){if(!stale){stale=true;manualDriving=false;manualStarting=false;manualExitTarget=null;clearSteer(false);send('PAUSE').catch(()=>{});showConn()}return}if(!document.hidden&&!stale)send('PING').catch(()=>{});},400);
   try{await getConfig();if(modernFirmware)await send('STATS')}catch(e){toast('Configurazione non letta: '+e.message)}
   connecting=false;showConn();toast('Robot collegato via Bluetooth');nav('dashboard');
  }catch(e){if(device?.gatt?.connected)device.gatt.disconnect();disconnected();if(e.name!=='NotFoundError')toast('Connessione non riuscita: '+e.message)}
@@ -192,7 +232,7 @@ async function connect(){
 function disconnected(){
  if(demo)return;
  if(modalResolve)closeModal(false);
- clearInterval(heartbeat);heartbeat=null;connected=false;stale=false;manualHeld=false;rx=null;tx=null;recv='';
+ clearInterval(heartbeat);heartbeat=null;connected=false;stale=false;manualDriving=false;rx=null;tx=null;recv='';
  if(pending){clearTimeout(pending.timer);pending.reject(Error('Bluetooth disconnesso'));pending=null}
  if(run){run.hold=true;run.recover=true;run.refilling=false;run.resuming=false;persistRun();}
  if(calibrationRun){calibrationRun=null;$('calState').textContent='Test interrotto'}
@@ -235,12 +275,19 @@ function handleLine(line){
   const nums=a.slice(2,12).map(Number);if(nums.some(n=>!Number.isFinite(n)))return;
   status={state:a[1],stock:nums[0],col:nums[1],total:nums[2],job:nums[3],done:nums[4],target:nums[5],home:nums[6],e:nums[7],c:nums[8],mode:nums[9],fault:a[12]};
   if(status.state==='empty'&&!wasEmpty&&!(run&&status.job===run.job&&run.before+status.done>=run.total))playSound('empty');wasEmpty=status.state==='empty';
-  lastStatusAt=Date.now();if(stale){stale=false;showConn()}processRun();processCalibration();refresh();maybeRefill();
+  lastStatusAt=Date.now();if(stale){stale=false;showConn()}
+  if(status.mode===2&&['run','index'].includes(status.state)){if(!manualStopping&&!document.hidden)manualDriving=true;}
+  else if(!manualStarting||['paused','empty','fault'].includes(status.state)){manualDriving=false;manualStopping=false;clearSteer(false)}
+  if(manualExitTarget&&['idle','empty','fault'].includes(status.state)){
+   const to=manualExitTarget;manualExitTarget=null;leavingManual=false;
+   if(status.state!=='fault')nav(to,true);else toast('Riallinea il robot prima di continuare.');
+  }
+  processRun();processCalibration();refresh();maybeRefill();
   if(status.state==='fault'&&lastFault!==status.fault){lastFault=status.fault;playSound('fault');toast(errorLabel(status.fault))}
   else if(status.state!=='fault')lastFault='';
  }
 }
-function errorLabel(code){return ({EJECTOR_TIMEOUT:'Espulsore: microswitch non rilevato. Verifica meccanica e cablaggio.',EJECTOR_STUCK:'Espulsore: switch ancora attivo dopo il ciclo. Verifica i 300 ms e la meccanica.',CAROUSEL_TIMEOUT:'Carosello: finecorsa non rilevato. Verifica meccanica e cablaggio.',REALIGN:'Posizione non certa. Riallinea espulsore e ricarica il carosello.',NOT_READY:'Il robot non è pronto: esegui il primo avvio nelle impostazioni.',ALIGN_REQUIRED:'Allinea prima il meccanismo.',CONFIG_LIMITS:'Controlla centro, limiti dello sterzo e direzioni del servo carosello.',BUSY:'Robot occupato. Ferma il movimento.',NOT_PAUSED:'Il robot non è in pausa.',VALUE:'Valore fuori intervallo.',BUSY_OR_PARAM:'Robot occupato o parametro non valido.'})[code]||('Robot: '+code)}
+function errorLabel(code){return ({EJECTOR_TIMEOUT:'Espulsore: microswitch non rilevato. Verifica meccanica e cablaggio.',EJECTOR_STUCK:'Espulsore: switch ancora attivo dopo il ciclo. Verifica i 300 ms e la meccanica.',CAROUSEL_TIMEOUT:'Carosello: finecorsa non rilevato. Verifica meccanica e cablaggio.',REALIGN:'Posizione non certa. Riallinea espulsore e ricarica il carosello.',NOT_READY:'Il robot non è pronto: esegui il primo avvio nelle impostazioni.',ALIGN_REQUIRED:'Allinea prima il meccanismo.',CONFIG_LIMITS:'Controlla centro, limiti dello sterzo e direzioni del servo carosello.',BUSY:'Robot occupato. Ferma il movimento.',NOT_PAUSED:'Il robot non è in pausa.',VALUE:'Valore fuori intervallo.',BUSY_OR_PARAM:'Robot occupato o parametro non valido.',NO_REVERSE:'La retromarcia non è consentita.'})[code]||('Robot: '+code)}
 async function action(line,success){if(!connected||stale){toast('Connetti il robot prima di continuare.');return false}try{await request(line,line.split(' ')[0]);if(success)toast(success);return true}catch(e){toast(e.message);return false}}
 async function getConfig(){
  cfgIncoming={};await request('GET','CONFIG',9000);
@@ -257,13 +304,17 @@ function refresh(){
  $('setupState').textContent=ready?(status.stock===0?'Carosello esaurito, ricarica tutte le colonne.':'Meccanismo allineato. '+status.stock+' domino disponibili.'):'Rimuovi il carosello e allinea l’espulsore prima della posa.';
  const available=connected&&!stale&&!run&&!calibrationRun;
  const idle=['idle','empty','fault'].includes(status.state);
- ['homeTest','indexTest','reverse','testLeft','testCenter','testRight'].forEach(id=>$(id).disabled=!(available&&idle));
+ ['homeTest','indexTest','testLeft','testCenter','testRight'].forEach(id=>$(id).disabled=!(available&&idle));
  $('settingsFull').disabled=$('refillLive').disabled=!(available&&status.home&&['idle','empty'].includes(status.state));
- $('diagPause').disabled=!connected||idle;$('diagResume').disabled=!connected||status.state!=='paused'||!!run;$('diagCancel').disabled=!connected||idle||!!run;
+ $('diagPause').disabled=!connected||idle;$('diagResume').disabled=!connected||status.state!=='paused'||!!run||status.mode===2;$('diagCancel').disabled=!connected||idle||!!run;
  $('calLine').disabled=!(available&&ready&&status.state==='idle'&&status.stock>=10);$('calLeft').disabled=$('calRight').disabled=!(available&&ready&&status.state==='idle'&&status.stock>=12);
- $('forward').disabled=!(ready&&status.stock>0&&!run&&(status.state==='idle'||status.mode===2&&['run','index','paused'].includes(status.state)));
- $('liveStop').disabled=!connected||idle;$('endManual').disabled=!connected||status.mode!==2;$('liveSteer').disabled=!available||(!idle&&status.mode!==2);
- ['left','right','center'].forEach(id=>$(id).disabled=$('liveSteer').disabled);
+ const driveActive=manualDriving||manualStarting||status.mode===2&&['run','index'].includes(status.state)&&!manualStopping;
+ $('forward').disabled=!(available&&ready&&status.stock>0&&!manualStopping&&!driveActive&&(status.state==='idle'||status.mode===2&&status.state==='paused'));
+ $('liveStop').disabled=!connected||(!driveActive&&!manualStopping&&!(status.mode===2&&status.state==='paused')&&idle);
+ $('left').disabled=$('right').disabled=!(available&&ready&&driveActive&&!manualStopping&&!manualExitTarget);
+ $('drivePad').classList.toggle('is-driving',driveActive&&!manualStopping);
+ $('forward').setAttribute('aria-pressed',String(driveActive&&!manualStopping));
+ $('liveHint').textContent=demo?'Demo · un domino ogni 7 secondi, cambio colonna di 2 secondi.':status.mode===2&&status.state==='paused'?'Ciclo in pausa. Tocca Avanti per riprendere.':manualExitTarget?'Completamento del ciclo in corso. STOP interrompe subito.':'';
  ['applyConfig','saveConfig','loadConfig','defaultConfig'].forEach(id=>$(id).disabled=!(available&&idle&&!configBusy));
  optionalKeys.forEach(k=>{$('cfg-'+k).disabled=!modernFirmware});drawStock();updateEditor();
 }
@@ -474,21 +525,85 @@ async function full(){
  await action('FULL','Carosello pronto');
 }
 $('refillLive').onclick=full;$('settingsFull').onclick=full;
-function setSteer(a){manualAngle=P.clamp(a,-100,100);$('liveSteer').value=manualAngle;$('steerOut').textContent=manualAngle===0?'Dritto':Math.abs(manualAngle)+'% '+(manualAngle<0?'sinistra':'destra');$('steerRead').textContent=Math.round(manualAngle*(manualAngle<0?cfg.left:cfg.right)/100)+'°';$('steerWheel').style.transform='rotate('+manualAngle*.65+'deg)';clearTimeout(steerTimer);steerTimer=setTimeout(()=>{if(connected&&!stale&&(!run)&&manualSent!==manualAngle){manualSent=manualAngle;send('STEER '+manualAngle).catch(()=>{})}},90)}
-$('liveSteer').oninput=()=>setSteer(Number($('liveSteer').value));$('left').onclick=()=>setSteer(-100);$('right').onclick=()=>setSteer(100);$('center').onclick=()=>setSteer(0);
-$('forward').addEventListener('pointerdown',e=>{e.preventDefault();if(!connected||stale||$('forward').disabled)return;$('forward').setPointerCapture(e.pointerId);manualHeld=true;send('MAN '+manualAngle).catch(e=>{manualHeld=false;toast(e.message)})});
-function releaseManual(){if(!manualHeld)return;manualHeld=false;if(connected)send('PAUSE').catch(()=>{})}
-$('forward').addEventListener('pointerup',releaseManual);$('forward').addEventListener('pointercancel',releaseManual);$('forward').addEventListener('lostpointercapture',releaseManual);
-$('forward').addEventListener('keydown',e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat&&!$('forward').disabled){e.preventDefault();manualHeld=true;send('MAN '+manualAngle).catch(()=>{})}});$('forward').addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter')releaseManual()});
-$('liveStop').onclick=()=>{releaseManual();action('PAUSE','Robot in pausa')};
-$('endManual').onclick=async()=>{if(await modal('Terminare la guida?','Il robot completerà il ciclo di posa o il riallineamento del carosello in corso e poi si fermerà. Verifica che lo spazio sia libero.',{ok:'Completa e termina',cancel:'Annulla',icon:'✓'}))await action('ENDMAN','Conclusione guida in corso')};
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&connected){releaseManual();if(run){run.hold=true;persistRun()}send('PAUSE').catch(()=>{})}});
-window.addEventListener('pagehide',()=>{if(connected){releaseManual();send('PAUSE').catch(()=>{})}if(run)persistRun()});
+function drawSteer(){
+ $('steerOut').textContent=manualAngle===0?'Dritto':manualAngle<0?'Sinistra':'Destra';
+ $('left').setAttribute('aria-pressed',String(manualAngle<0));
+ $('right').setAttribute('aria-pressed',String(manualAngle>0));
+}
+function setSteer(angle,transmit=true){
+ if(manualAngle===angle)return;
+ manualAngle=angle;drawSteer();
+ if(transmit&&connected&&!stale&&!run&&!manualStopping)send('STEER '+angle).catch(e=>{toast(e.message);stopManual()});
+}
+function clearSteer(transmit=true){steerInput=null;setSteer(0,transmit)}
+async function startManual(){
+ if($('forward').disabled||page!=='live'||document.hidden)return;
+ manualStarting=true;manualDriving=true;manualStopping=false;manualExitTarget=null;clearSteer(false);refresh();
+ try{await request('MAN 0','MAN');}
+ catch(e){manualDriving=false;toast(e.message);await stopManual();}
+ finally{manualStarting=false;refresh()}
+}
+async function stopManual(){
+ manualExitTarget=null;manualDriving=false;manualStopping=true;clearSteer(false);refresh();
+ if(!connected){manualStopping=false;return}
+ // The stop is queued after any in-flight forward/steer write; never waits for a dialog.
+ try{await send('PAUSE');await send('STEER 0');}
+ catch(e){stale=true;showConn();toast('Comando STOP non confermato. Spegni il robot se necessario.');if(!demo)device?.gatt?.disconnect();}
+ finally{if(!connected||!['run','index'].includes(status.state))manualStopping=false;refresh()}
+}
+$('forward').onclick=startManual;
+$('liveStop').onclick=()=>stopManual();
+const pad=$('drivePad');
+for(const event of ['contextmenu','selectstart','dragstart'])pad.addEventListener(event,e=>e.preventDefault());
+pad.addEventListener('pointerdown',()=>{window.getSelection()?.removeAllRanges()});
+for(const [id,angle] of [['left',-100],['right',100]]){
+ const b=$(id);
+ b.addEventListener('pointerdown',e=>{
+  if(b.disabled||e.button!==0)return;e.preventDefault();
+  if(steerInput!==null)return;steerInput=e.pointerId;
+  try{b.setPointerCapture(e.pointerId)}catch{}
+  setSteer(angle);
+ });
+ const released=e=>{if(steerInput===e.pointerId)clearSteer()};
+ b.addEventListener('pointerup',released);b.addEventListener('pointercancel',released);b.addEventListener('lostpointercapture',released);
+ b.addEventListener('keydown',e=>{if(![' ','Enter','ArrowLeft','ArrowRight'].includes(e.key)||b.disabled||e.repeat)return;e.preventDefault();if(steerInput===null){steerInput=id;setSteer(angle)}});
+ b.addEventListener('keyup',e=>{if(steerInput===id){e.preventDefault();clearSteer()}});
+ b.addEventListener('blur',()=>{if(steerInput===id)clearSteer()});
+}
+window.addEventListener('pointerup',e=>{if(steerInput===e.pointerId)clearSteer()});
+window.addEventListener('pointercancel',e=>{if(steerInput===e.pointerId)clearSteer()});
+async function leaveManual(to){
+ if(leavingManual)return;leavingManual=true;
+ await stopManual();
+ // Wait for actual state; the transport write alone is not a stop acknowledgement.
+ const until=Date.now()+2500;
+ while(connected&&['run','index'].includes(status.state)&&Date.now()<until)await new Promise(r=>setTimeout(r,80));
+ if(!connected||page!=='live'){leavingManual=false;return}
+ if(['run','index'].includes(status.state)){leavingManual=false;toast('Arresto non confermato. Verifica il robot.');return}
+ if(status.mode===2&&status.state==='paused'){
+  const complete=await modal('Guida in pausa','Il robot è fermo durante un ciclo. Puoi lasciarlo in pausa e riprenderlo da Controllo dal vivo, oppure completare solo il ciclo in corso per liberare il robot per il Designer. Prima di completarlo, verifica che lo spazio sia libero.',{ok:'Completa il ciclo e vai',cancel:'Lascia in pausa',icon:'■',style:'warn'});
+  if(!connected||page!=='live'){leavingManual=false;return}
+  if(complete){
+   manualExitTarget=to;leavingManual=false;
+   if(!await action('ENDMAN','Completamento ciclo in corso')){manualExitTarget=null;refresh()}
+   return;
+  }
+ }
+ leavingManual=false;nav(to,true);
+}
+function suspendPage(){
+ if(!connected)return;
+ if(page==='live'&&(manualDriving||manualStarting||manualExitTarget||status.mode===2)){stopManual()}
+ else {if(run){run.hold=true;persistRun()}send('PAUSE').catch(()=>{})}
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)suspendPage()});
+window.addEventListener('pagehide',()=>{suspendPage();if(run)persistRun()});
+window.addEventListener('blur',()=>{if(page==='live'&&(manualDriving||manualStarting||manualExitTarget))stopManual();else clearSteer(false)});
 async function unloaded(kind){
- const msg=kind==='HOME'?'Rimuovi completamente il carosello e lascia il meccanismo libero. Il motore farà un ciclo di allineamento.':kind==='INDEX'?'Monta il carosello vuoto, tieni le mani lontane e verifica che abbia spazio per ruotare. Il conteggio attuale verrà azzerato.':'Rimuovi completamente il carosello. Il motore farà un ciclo in retromarcia, poi dovrai riallinearlo prima di posare domino.';
+ const msg=kind==='HOME'?'Rimuovi completamente il carosello e lascia il meccanismo libero. Il motore farà un ciclo di allineamento in avanti.':'Monta il carosello vuoto, tieni le mani lontane e verifica che abbia spazio per ruotare. Il conteggio attuale verrà azzerato.';
  if(await modal('Test del robot',msg,{ok:'Esegui test',cancel:'Annulla',style:'warn',icon:'!'}))await action(kind,'Test avviato');
 }
-$('homeTest').onclick=()=>unloaded('HOME');$('indexTest').onclick=()=>unloaded('INDEX');$('reverse').onclick=()=>unloaded('REVERSE');
+$('homeTest').onclick=()=>unloaded('HOME');$('indexTest').onclick=()=>unloaded('INDEX');
 $('diagPause').onclick=()=>action('PAUSE','Robot in pausa');$('diagResume').onclick=()=>action('RESUME','Test ripreso');$('diagCancel').onclick=async()=>{if(await action('CANCEL','Test annullato')){calibrationRun=null;$('calState').textContent='Test annullato';refresh()}};
 $('testLeft').onclick=()=>send('STEER -100').catch(e=>toast(e.message));$('testCenter').onclick=()=>send('STEER 0').catch(e=>toast(e.message));$('testRight').onclick=()=>send('STEER 100').catch(e=>toast(e.message));
 async function calibrate(angle){

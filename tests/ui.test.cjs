@@ -7,7 +7,7 @@ const server=http.createServer((req,res)=>{
  const file=path.join(root,new URL(req.url,'http://localhost').pathname==='/'?'index.html':new URL(req.url,'http://localhost').pathname);
  fs.readFile(file,(err,b)=>{if(err){res.writeHead(404);res.end();return}const ext=path.extname(file);res.setHeader('content-type',({' .html':'text/html','.html':'text/html','.js':'application/javascript','.css':'text/css','.ino':'text/plain','.png':'image/png'})[ext]||'text/plain');res.end(b)});
 });
-const values={speed:120,smartSpeed:1,curveSlow:15,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,steerInvert:0,settle:180,neutral:91,spin:105,bump:78,bumpMs:170,bumpWait:100,post:300,debounce:15,polE:0,polC:0,cycleMax:6000,indexMax:5000,watchdog:1800,spacing:3,wheelbase:20,width:20,length:32,radiusL:40,radiusR:40,offset:16,trim:0};
+const values={speed:120,smartSpeed:1,curveSlow:15,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,steerInvert:0,settle:180,neutral:91,spin:105,bump:78,bumpMs:170,bumpWait:100,post:300,debounce:15,polE:0,polC:0,cycleMax:15000,indexMax:5000,watchdog:1800,spacing:3,wheelbase:20,width:20,length:32,radiusL:40,radiusR:40,offset:16,trim:0};
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({headless:true});
@@ -15,7 +15,7 @@ const values={speed:120,smartSpeed:1,curveSlow:15,motorInvert:0,ramp:0,brake:0,c
  const context=await browser.newContext({viewport:{width:1366,height:900},acceptDownloads:true});
  await context.addInitScript(config=>{
   const tx=new EventTarget(),dev=new EventTarget(),enc=new TextEncoder(),dec=new TextDecoder();
-  let incoming='',stock=133,total=0,job=0,done=0,target=0,mode=0,state='idle',col=1,tick=null;
+  window.commands=[];let incoming='',stock=133,total=0,job=0,done=0,target=0,mode=0,state='idle',col=1,tick=null;
   function notify(s){for(let i=0,b=enc.encode(s+'\n');i<b.length;i+=20){const chunk=b.slice(i,i+20);tx.value=new DataView(chunk.buffer);tx.dispatchEvent(new Event('characteristicvaluechanged'))}}
   function status(){notify('S '+[state,stock,col,total,job,done,target,1,0,0,mode,'-'].join(' '))}
   function startTick(){clearInterval(tick);tick=setInterval(()=>{
@@ -24,7 +24,7 @@ const values={speed:120,smartSpeed:1,curveSlow:15,motorInvert:0,ramp:0,brake:0,c
    if(mode===1&&done>=target){state='idle';mode=0}
    if(!stock)state='empty';status();
   },75)}
-  const rx={writeValueWithResponse:async bytes=>{incoming+=dec.decode(bytes);let lines=incoming.split('\n');incoming=lines.pop();for(const line of lines){const [cmd,a,b,c]=line.split(' ');if(cmd==='GET'){for(const [k,v] of Object.entries(config))notify('C '+k+' '+v);notify('A CONFIG')}else if(cmd==='PING'){}else if(cmd==='STATUS')status();else if(cmd==='STATS')notify('T '+[total,total*30,0,total*1500,1500,1000].join(' '));else if(cmd==='RUN'){job=Number(a);done=0;target=Number(c);state='run';mode=1;notify('A RUN');status();startTick()}else if(cmd==='PAUSE'){if(state==='run')state='paused';notify('A PAUSE');status()}else if(cmd==='RESUME'){state='run';notify('A RESUME');status()}else if(cmd==='CANCEL'){state='idle';mode=0;notify('A CANCEL');status()}else if(cmd==='SET'){config[a]=Number(b);notify('A SET '+a)}else if(cmd==='SAVE'){notify('A SAVE')}else if(cmd==='FULL'){stock=133;state=done<target?'run':'idle';notify('A FULL');status()}else{notify('A '+cmd)}}}};
+  const rx={writeValueWithResponse:async bytes=>{incoming+=dec.decode(bytes);let lines=incoming.split('\n');incoming=lines.pop();for(const line of lines){const [cmd,a,b,c]=line.split(' ');window.commands.push(line);if(cmd==='GET'){for(const [k,v] of Object.entries(config))notify('C '+k+' '+v);notify('A CONFIG')}else if(cmd==='PING'){}else if(cmd==='STATUS')status();else if(cmd==='STATS')notify('T '+[total,total*30,0,total*1500,1500,1000].join(' '));else if(cmd==='RUN'){job=Number(a);done=0;target=Number(c);state='run';mode=1;notify('A RUN');status();startTick()}else if(cmd==='MAN'){job=0;mode=2;state='run';notify('A MAN');status();startTick()}else if(cmd==='STEER'){}else if(cmd==='ENDMAN'){mode=0;state='idle';notify('A ENDMAN');status()}else if(cmd==='PAUSE'){if(state==='run')state='paused';notify('A PAUSE');status()}else if(cmd==='RESUME'){state='run';notify('A RESUME');status()}else if(cmd==='CANCEL'){state='idle';mode=0;notify('A CANCEL');status()}else if(cmd==='SET'){config[a]=Number(b);notify('A SET '+a)}else if(cmd==='SAVE'){notify('A SAVE')}else if(cmd==='FULL'){stock=133;state=done<target?'run':'idle';notify('A FULL');status()}else{notify('A '+cmd)}}}};
   tx.startNotifications=async()=>tx;
   const gatt={connected:true,connect:async()=>gatt,disconnect:()=>{gatt.connected=false;clearInterval(tick);dev.dispatchEvent(new Event('gattserverdisconnected'))},getPrimaryService:async()=>({getCharacteristic:async id=>id.startsWith('3de10002')?rx:tx})};
   dev.gatt=gatt;dev.name='Carlo.Mes Domino Studio';
@@ -33,6 +33,7 @@ const values={speed:120,smartSpeed:1,curveSlow:15,motorInvert:0,ramp:0,brake:0,c
  },values);
  const page=await context.newPage(),errors=[];
  page.on('pageerror',e=>errors.push(e.message));
+ await page.clock.install();
  await page.goto('http://127.0.0.1:'+server.address().port);
  await page.locator('#connect').waitFor();
  assert.equal(await page.title(),'Carlo.Mes Domino Studio');
@@ -43,6 +44,31 @@ const values={speed:120,smartSpeed:1,curveSlow:15,motorInvert:0,ramp:0,brake:0,c
  const qr=page.waitForEvent('download');await page.locator('a[download$="QR.png"]').click();assert.equal((await qr).suggestedFilename(),'CarloMes_DominoStudio_QR.png');
  await page.locator('#enterDemo').click();await page.locator('#dashboard').waitFor({state:'visible'});
  assert.equal(await page.evaluate(()=>window.bleRequests),0);
+ await page.locator('#dashboard [data-go="live"]').click();
+ assert.equal(await page.locator('#drivePad button').count(),4);
+ assert.equal(await page.locator('#reverse').count(),0);
+ await page.locator('#forward').click();
+ await page.clock.runFor(1000);
+ assert.equal(await page.locator('#totalLive').textContent(),'0');
+ assert.equal(await page.locator('#liveStatus').textContent(),'In movimento');
+ const left=await page.locator('#left').boundingBox();
+ await page.mouse.move(left.x+left.width/2,left.y+left.height/2);await page.mouse.down();
+ assert.equal(await page.locator('#steerOut').textContent(),'Sinistra');
+ assert.equal(await page.locator('#left').evaluate(b=>getComputedStyle(b).userSelect),'none');
+ await page.mouse.up();assert.equal(await page.locator('#steerOut').textContent(),'Dritto');
+ await page.clock.runFor(6400);
+ assert.equal(await page.locator('#totalLive').textContent(),'1');
+ await page.locator('#liveStop').click();await page.clock.runFor(10000);
+ assert.equal(await page.locator('#totalLive').textContent(),'1');
+ assert.equal(await page.locator('#liveStatus').textContent(),'In pausa');
+ await page.locator('#forward').click();await page.clock.runFor(7400);
+ assert.equal(await page.locator('#totalLive').textContent(),'2');
+ await page.locator('#liveStop').click();
+ await page.locator('#live [data-go="dashboard"]').click();await page.locator('#modalOk').click();
+ await page.clock.runFor(8000);
+ await page.locator('#dashboard').waitFor({state:'visible'});
+ const priorDemo=await page.evaluate(()=>usage.cycles);
+ assert.ok(priorDemo>=2);
  await page.locator('#dashboard [data-go="designer"]').click();await page.locator('#newPath').click();
  assert.equal(await page.locator('#showPlan').isChecked(),false);
  const demoRect=await page.locator('#board').boundingBox();
@@ -57,13 +83,14 @@ const values={speed:120,smartSpeed:1,curveSlow:15,motorInvert:0,ramp:0,brake:0,c
  assert.equal(await page.locator('#preflight .ok').count(),4);
  assert.ok((await page.locator('#routeTime').textContent()).includes('≈'));
  await page.locator('#startPath').click();await page.locator('#modalOk').click();
+ await page.clock.runFor(Number(demoCount)*7000+Math.ceil(Number(demoCount)/19+1)*2000+3000);
  await page.getByText('Dimostrazione completata!',{exact:true}).waitFor();await page.locator('#modalOk').click();
  await page.locator('#editor [data-go="designer"]').click();await page.locator('#designer [data-go="dashboard"]').click();
  await page.locator('#dashboard [data-go="creations"]').click();
  assert.equal(await page.locator('#creationGrid .gallery-card').count(),1);
  await page.locator('#creations [data-go="dashboard"]').click();
  await page.locator('#dashboard [data-go="statistics"]').click();
- assert.equal(await page.locator('#statCycles').textContent(),demoCount);
+ assert.equal(Number(await page.locator('#statCycles').textContent()),priorDemo+Number(demoCount));
  await page.locator('#gear').click();await page.locator('#cfg-speed').fill('140');await page.locator('#saveConfig').click();await page.locator('#modalOk').click();
  await page.waitForFunction(()=>document.querySelector('#cfgStatus').textContent==='Salvati nella demo');
  assert.equal(await page.evaluate(()=>window.bleRequests),0);
@@ -71,6 +98,17 @@ const values={speed:120,smartSpeed:1,curveSlow:15,motorInvert:0,ramp:0,brake:0,c
  assert.equal(await page.locator('#dashboard').isVisible(),false);
  await page.locator('#connect').click();
  await page.locator('#dashboard').waitFor({state:'visible'});
+ await page.locator('#dashboard [data-go="live"]').click();
+ await page.locator('#forward').click();await page.waitForFunction(()=>window.commands.includes('MAN 0'));
+ const right=await page.locator('#right').boundingBox();
+ await page.mouse.move(right.x+right.width/2,right.y+right.height/2);await page.mouse.down();
+ await page.waitForFunction(()=>window.commands.includes('STEER 100'));await page.mouse.up();
+ await page.waitForFunction(()=>window.commands.includes('STEER 0'));
+ await page.locator('#liveStop').click();await page.waitForFunction(()=>window.commands.includes('PAUSE'));
+ assert.equal(await page.locator('#liveStatus').textContent(),'In pausa');
+ await page.locator('#live [data-go="dashboard"]').click();await page.locator('#modalOk').click();
+ await page.locator('#dashboard').waitFor({state:'visible'});
+ assert.equal(await page.evaluate(()=>window.commands.some(c=>c.startsWith('REVERSE'))),false);
  await page.locator('#dashboard [data-go="creations"]').click();
  assert.equal(await page.locator('#creationGrid .gallery-card').count(),0);
  await page.locator('#creations [data-go="dashboard"]').click();

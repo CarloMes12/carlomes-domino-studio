@@ -1,5 +1,5 @@
 /*
-  Carlo.Mes Domino Studio V1.3 – ESP32 DevKit V1 (ESP32 WROOM)
+  Carlo.Mes Domino Studio V1.4 – ESP32 DevKit V1 (ESP32 WROOM)
   Meccanica DIY Machines, RC Domino Laying Machine V1/V3:
   https://www.diymachines.co.uk/rc-domino-laying-machine
   Firmware nuovo, BLE GATT, nessun Wi-Fi/Blynk/LCD, nessuna libreria esterna.
@@ -32,7 +32,7 @@ Param cfg[]={
  P("bump",78,65,125,true), P("bumpMs",170,0,500,true),
  P("bumpWait",100,0,500,true), P("post",300,30,1000,true),
  P("debounce",15,3,80,true), P("polE",0,0,1,true), P("polC",0,0,1,true),
- P("cycleMax",6000,1000,15000,true), P("indexMax",5000,1000,15000,true),
+ P("cycleMax",15000,1000,15000,true), P("indexMax",5000,1000,15000,true),
  P("watchdog",1800,800,4000,true),
  P("spacing",3,0.5,20,false), P("wheelbase",20,5,100,false),
  P("width",20,5,100,false), P("length",32,10,150,false),
@@ -123,12 +123,11 @@ void ack(const char *s){char b[100];snprintf(b,sizeof(b),"A %s",s);say(b);}
 void err(const char *s){char b[100];snprintf(b,sizeof(b),"E %s",s);say(b);}
 enum Stage {IDLE,SETTLE,EXIT_E,FIND_E,POST_E,BRAKE,INDEX_CLEAR,INDEX_FIND,INDEX_EXIT,INDEX_WAIT,INDEX_BUMP,EMPTY,FAULT};
 Stage stage=IDLE;
-enum JobMode {NONE,PATH,MANUAL,HOME,TEST_INDEX,REVERSE,REFILL};
+enum JobMode {NONE,PATH,MANUAL,HOME,TEST_INDEX,REFILL=6};
 void enter(Stage s);
 JobMode mode=NONE;
 bool paused=false,homed=false,stockKnown=false,manualFinish=false;
 int stock=0,col=1,used=0,job=0,done=0,target=0,total=0;
-int motorDir=1;
 uint32_t entered=0, cycleStart=0,indexStart=0,motorStart=0,lastPing=0,lastStatus=0,pauseAt=0;
 const char *faultCode="-";
 bool dirty=true;
@@ -164,7 +163,7 @@ const char* stateName(){
  if(stage==EMPTY)return "empty";
  if(stage==IDLE)return "idle";
  if(stage>=INDEX_CLEAR&&stage<=INDEX_BUMP)return "index";
- if(mode==HOME||mode==REVERSE||mode==TEST_INDEX)return "test";
+ if(mode==HOME||mode==TEST_INDEX)return "test";
  return "run";
 }
 void status(){
@@ -175,7 +174,7 @@ void status(){
 void stopMotor(){pwm(ENA,0,0);digitalWrite(IN1,LOW);digitalWrite(IN2,LOW);}
 void stopAll(){stopMotor();carousel(vi("neutral"));}
 void motorOutput(){
- bool f=(motorDir>0)!=(vi("motorInvert")!=0);
+ bool f=vi("motorInvert")==0; // Fixed forward direction; motorInvert is wiring polarity only.
  digitalWrite(IN1,f?HIGH:LOW);digitalWrite(IN2,f?LOW:HIGH);
  uint32_t r=vi("ramp");uint32_t elapsed=millis()-motorStart;
  int power=vi("speed");
@@ -193,8 +192,14 @@ void fail(const char *code){
 }
 bool inMotion(){return stage!=IDLE&&stage!=EMPTY&&stage!=FAULT;}
 void pauseMotion(){
- if(inMotion()&&!paused){stopAll();paused=true;pauseAt=millis();dirty=true;}
- else stopAll();
+ stopAll();
+ if(mode==MANUAL){
+  steering(0);
+  // A new cycle has not started yet: exit manual cleanly, without losing alignment.
+  if(stage==SETTLE){paused=false;manualFinish=false;mode=NONE;enter(IDLE);return;}
+ }
+ // Mid-cycle STOP is immediate. Preserve phase/remaining times for safe forward resume.
+ if(inMotion()&&!paused){paused=true;pauseAt=millis();dirty=true;}
 }
 void resumeMotion(){
  if(!paused)return;
@@ -225,7 +230,6 @@ void afterIndex(){
 void cycleComplete(){
  stopMotor();
  if(mode==HOME){homed=true;faultCode="-";done=1;finish();return;}
- if(mode==REVERSE){homed=false;done=1;finish();return;}
  if(mode!=PATH&&mode!=MANUAL){fail("STATE");return;}
  stock--;used++;total++;done++;dirty=true;
  usage.cycles++;usage.distanceMm+=lroundf(v("spacing")*10.0f);
@@ -320,11 +324,12 @@ void command(char *line){
   } else {stock=CAPACITY;stockKnown=true;col=1;used=0;dirty=true;}
   ack("FULL");return;
  }
- if(!strcmp(cmd,"HOME")||!strcmp(cmd,"REVERSE")||!strcmp(cmd,"INDEX")){
+ if(!strcmp(cmd,"REVERSE")){err("NO_REVERSE");return;}
+ if(!strcmp(cmd,"HOME")||!strcmp(cmd,"INDEX")){
   if(!configAllowed()){err("BUSY");return;}
   stockKnown=false;stock=0;faultCode="-";paused=false;done=0;target=1;job=0;
   if(!strcmp(cmd,"INDEX")){mode=TEST_INDEX;beginIndex();}
-  else {mode=!strcmp(cmd,"HOME")?HOME:REVERSE;homed=false;motorDir=mode==REVERSE?-1:1;beginCycle();}
+  else {mode=HOME;homed=false;beginCycle();}
   ack(cmd);return;
  }
  if(!strcmp(cmd,"ENDMAN")){
@@ -348,7 +353,7 @@ void command(char *line){
    if(!readInt(a,x)||x<-100||x>100){err("VALUE");return;}
    job=0;done=0;target=0;mode=MANUAL;manualFinish=false;angleCmd=x;
   }
-  motorDir=1;lastPing=millis();beginCycle();ack(cmd);return;
+  lastPing=millis();beginCycle();ack(cmd);return;
  }
  err("UNKNOWN_COMMAND");
 }

@@ -4,8 +4,8 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#101523"><meta name="description" content="Carlo.Mes Domino Studio – Progetta e realizza percorsi di domino con il tuo robot Bluetooth.">
   <title>Carlo.Mes Domino Studio</title>
-  <link rel="stylesheet" href="style.css?v=1.3">
-  <script defer src="planner.js?v=1.3"></script><script defer src="app.js?v=1.3"></script>
+  <link rel="stylesheet" href="style.css?v=1.4">
+  <script defer src="planner.js?v=1.4"></script><script defer src="app.js?v=1.4"></script>
 </head>
 <body>
 <header class="top">
@@ -67,7 +67,17 @@
 <section id="live" class="page hidden">
   <div class="page-head"><button class="back" data-go="dashboard">← Home</button><h1>Controllo dal vivo<span>.</span></h1><p>Guida il robot e osserva il carosello mentre prende vita.</p></div>
   <div class="live-layout">
-    <div class="panel remote"><div class="section-title"><h3>Telecomando</h3><button class="info" data-info="manual" aria-label="Informazioni guida">i</button></div><div id="liveStatus" class="tag">Non connesso</div><div class="steer-visual"><span id="steerRead">0°</span><div id="steerWheel" class="wheel"><i></i><i></i><i></i></div></div><label>Sterzo <output id="steerOut">Dritto</output><input id="liveSteer" type="range" min="-100" max="100" step="5" value="0"></label><div class="direction"><button class="secondary" id="left">←</button><button class="secondary" id="center">Centra</button><button class="secondary" id="right">→</button></div><button class="primary wide hold" id="forward">↑ &nbsp; Tieni premuto per avanzare</button><button class="danger wide" id="liveStop">■ &nbsp; Pausa / arresto</button><button class="secondary wide" id="endManual">✓ Termina guida dopo il ciclo</button><button class="secondary wide" id="reverse">↓ Retromarcia di prova (senza carosello)</button><p class="muted">Rilascia il pulsante per fermare l'avanzamento. La retromarcia è consentita soltanto a carosello rimosso.</p></div>
+    <div class="panel remote"><div class="section-title"><h3>Telecomando</h3><button class="info" data-info="manual" aria-label="Informazioni guida">i</button></div><div id="liveStatus" class="tag" role="status">Non connesso</div>
+      <div class="drive-pad" id="drivePad" aria-label="Telecomando robot">
+        <button id="forward" class="drive-key drive-forward" aria-label="Avanti" aria-pressed="false"><span class="drive-symbol" aria-hidden="true">↑</span><span>Avanti</span></button>
+        <button id="left" class="drive-key drive-left" aria-label="Tieni premuto per girare a sinistra" aria-pressed="false"><span class="drive-symbol" aria-hidden="true">←</span><span>Sinistra</span></button>
+        <div class="drive-center"><span class="drive-indicator"></span><span id="steerOut">Dritto</span></div>
+        <button id="right" class="drive-key drive-right" aria-label="Tieni premuto per girare a destra" aria-pressed="false"><span class="drive-symbol" aria-hidden="true">→</span><span>Destra</span></button>
+        <button id="liveStop" class="drive-key drive-stop" aria-label="Stop"><span class="drive-symbol stop-symbol" aria-hidden="true">■</span><span>STOP</span></button>
+      </div>
+      <p class="drive-help">Tocca Avanti una volta per partire. Tieni premuto ← o → per sterzare; al rilascio il robot torna dritto. Tocca STOP per fermarlo.</p>
+      <p class="muted" id="liveHint" aria-live="polite"></p>
+    </div>
     <div class="panel inventory"><div class="section-title"><h3>Carosello</h3><span class="tag" id="columnLabel">7 colonne</span></div><canvas id="stockCanvas" width="400" height="190"></canvas><div class="stat-grid"><div><small>Rimanenti</small><b id="stockLive">—</b></div><div><small>Posati dall'accensione</small><b id="totalLive">—</b></div></div><button id="refillLive" class="secondary wide">↻ Conferma ricarica completa</button><button class="secondary wide" data-go="settings">Impostazioni e diagnostica →</button></div>
   </div>
 </section>
@@ -92,7 +102,7 @@
   <div class="panel compact"><h3>Collegamenti ESP32</h3><div class="pin-grid"><span>ENA <b>GPIO25</b></span><span>IN1 <b>GPIO26</b></span><span>IN2 <b>GPIO27</b></span><span>Sterzo <b>GPIO18</b></span><span>Carosello <b>GPIO19</b></span><span>Switch carosello <b>GPIO32</b></span><span>Switch espulsore <b>GPIO33</b></span></div><p class="muted">GND comune; microswitch COM a GND, NO al GPIO. Rimuovi il jumper ENA. Leggi il README per alimentazione, limiti e collaudo.</p><a class="linklike" href="https://github.com/CarloMes12/carlomes-domino-studio#readme" target="_blank" rel="noopener">Apri guida completa ↗</a></div>
 </section>
 </main>
-<footer><span>© Carlo.Mes · Domino Studio V1.3</span><a href="https://www.diymachines.co.uk/rc-domino-laying-machine" target="_blank" rel="noopener">Meccanica originale DIY Machines ↗</a></footer>
+<footer><span>© Carlo.Mes · Domino Studio V1.4</span><a href="https://www.diymachines.co.uk/rc-domino-laying-machine" target="_blank" rel="noopener">Meccanica originale DIY Machines ↗</a></footer>
 <dialog id="modal"><div class="modal-icon" id="modalIcon">i</div><h2 id="modalTitle"></h2><p id="modalBody"></p><div id="modalExtra"></div><div class="modal-actions"><button id="modalCancel" class="secondary">Chiudi</button><button id="modalOk" class="primary">OK</button></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 </body></html>

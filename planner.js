@@ -245,7 +245,7 @@ function estimateTime(count,stock,cycleMs=0,indexMs=0){
  const used=stock>0?(133-stock)%19:0;
  const lastEmpty=stock>0&&count>=stock&&(count-stock)%133===0;
  const switches=Math.floor((used+count)/19)-(lastEmpty?1:0);
- return count*(cycleMs||1500)+switches*(indexMs||1000);
+ return count*(cycleMs||7000)+switches*(indexMs||2000);
 }
 const api={rotatePath,estimateTime,clamp,dist,bounds,fit,resize,plan,parse,templates,preset,integrate,minRadius,makeProject,adaptDrawing};
 if(typeof module!=="undefined")module.exports=api;else root.DominoPlanner=api;

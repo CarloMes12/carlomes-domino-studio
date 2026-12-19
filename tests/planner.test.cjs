@@ -58,3 +58,6 @@ assert.deepEqual(P.rotatePath(rotated.points,rotated.area,270),{points:[[20,50],
 assert.equal(P.estimateTime(19,133,1500,1000),29500);
 assert.equal(P.estimateTime(133,133,1500,1000),205500);
 console.log('OK: rotazione esatta e stima dei tempi.');
+
+assert.equal(P.estimateTime(1,133),7000);
+assert.equal(P.estimateTime(19,133),135000);

@@ -82,13 +82,16 @@ Coordinate x verso destra e y verso il basso. I punti sono un percorso continuo,
 
 ## Controllo dal vivo
 
-Tieni premuto Avanti per posare domino e rilascia per fermarti. Sterzo regolabile. Riprendi premendo nuovamente Avanti; **Termina guida dopo il ciclo** conclude il ciclo/riallineamento in corso (con conferma) e consente di iniziare un percorso nuovo. La retromarcia è una prova a singolo ciclo con il carosello rimosso; evita di invertire il meccanismo carico, poi riallinea l'espulsore. Non è possibile spostarsi liberamente in retromarcia con domino caricati.
+Il telecomando ha quattro tasti: **↑ Avanti** (un singolo tocco avvia la posa continua), **← Sinistra** e **→ Destra** (tenere premuto per sterzare, rilasciare per tornare dritto), **■ STOP** (arresto immediato). Dopo STOP è possibile riprendere in avanti senza perdere il ciclo corrente. Quando si lascia la guida con il ciclo sospeso, si può mantenere il robot fermo oppure autorizzare il completamento del solo ciclo in corso per passare al Designer. La perdita del Bluetooth, una pagina nascosta o un timeout arrestano il movimento. Nessun comando di retromarcia è disponibile nel sito o nel firmware V1.4. La polarità del motore è una correzione di cablaggio, da verificare a carosello rimosso; non è una marcia di guida.
+
+In modalità demo un domino viene posato ogni **7 secondi**, più **2 secondi** per ogni cambio colonna. La pausa conserva il tempo del ciclo ancora da completare. La simulazione di anteprima del Designer rimane accelerata e non consuma l’inventario. Nella macchina reale il tempo di posa dipende dalla meccanica e il conteggio deriva sempre dal microswitch. Timeout ciclo predefinito per nuove configurazioni: 15 s, per consentire cicli da 5–10 s. Se un'impostazione è già stata salvata nell'ESP32, rimane valida: verifica il timeout rispetto al ciclo misurato e non aumentarlo per nascondere un inceppamento.
+
 
 ## Novità V1.3
 
 1. **Orientamento:** rotazione 0°, 90°, 180°, 270° (scambia le dimensioni dell’area quando necessario), specchio orizzontale. Il disegno mantiene le proporzioni; Annulla/Ripristina sono disponibili.
 2. **Inverti partenza:** inverte l’ordine dei punti e ricalcola la freccia di partenza. Il robot posa sempre avanzando, non in retromarcia.
-3. **Tempo stimato:** stima da durata media dei cicli e dei cambi colonna misurati dal firmware; prima delle misure usa 1,5 s/ciclo e 1 s/cambio. Durante la posa mostra il residuo; esclude le pause per le ricariche. Il tempo reale varia con velocità, servo e batteria.
+3. **Tempo stimato:** stima da durata media dei cicli e dei cambi colonna misurati dal firmware; prima delle misure usa 7 s/ciclo e 2 s/cambio. Durante la posa mostra il residuo; esclude le pause per le ricariche. Il tempo reale varia con velocità, servo e batteria.
 4. **Velocità intelligente:** impostazione ESP32 (attiva inizialmente con riduzione massima del 15%, regolabile 0–40%). Riduce proporzionalmente il PWM in curva, solo nella ricerca dello scatto dell’espulsore, lasciando invariato il PWM della fase post-switch e il numero di cicli. La velocità minima è 50/255. Prima della posa verificare con ruote sollevate e poi con una breve curva che il motore non si blocchi: se necessario diminuire il rallentamento o disattivarlo. Ricalibrare distanza e raggi se si cambia velocità.
 5. **Avvisi sonori:** tre segnali distinti per ricarica, fine e guasto. Impostazione locale del browser; richiede una pagina aperta e audio consentito. Gli avvisi visivi e gli arresti indipendenti del firmware rimangono.
 6. **Le mie creazioni:** ultimi 20 percorsi completati in questo browser, con anteprima, data, cicli e durata trascorsa. Riapri e salva TXT. Le prove demo hanno archivio separato. Non è un backup remoto.
@@ -97,7 +100,7 @@ Tieni premuto Avanti per posare domino e rilascia per fermarti. Sterzo regolabil
 
 Per utilizzare velocità adattiva e statistiche permanenti scaricare il nuovo INO dalla pagina di ingresso e caricarlo sull'ESP32. Le impostazioni precedenti compatibili vengono mantenute; un firmware precedente non offre i due nuovi parametri o le statistiche. Le lettere dei cavi e tutti i GPIO restano invariati.
 
-## Test e limiti V1.3
+## Test e limiti V1.4
 
 `node tests/planner.test.cjs` verifica il planner e il formato di importazione. Il workflow GitHub Actions compila ogni aggiornamento per Arduino-ESP32 3.3.5 / ESP32 Dev Module e verifica l’interfaccia con Playwright e Bluetooth simulato. Il codice non costituisce collaudo hardware; verificare sul banco prima di usare la macchina. Non sono inclusi sensori ToF, importazione SVG o componenti extra.
 
