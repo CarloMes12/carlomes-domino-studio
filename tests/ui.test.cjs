@@ -7,7 +7,7 @@ const server=http.createServer((req,res)=>{
  const file=path.join(root,new URL(req.url,'http://localhost').pathname==='/'?'index.html':new URL(req.url,'http://localhost').pathname);
  fs.readFile(file,(err,b)=>{if(err){res.writeHead(404);res.end();return}const ext=path.extname(file);res.setHeader('content-type',({' .html':'text/html','.html':'text/html','.js':'application/javascript','.css':'text/css','.ino':'text/plain','.png':'image/png'})[ext]||'text/plain');res.end(b)});
 });
-const values={speed:120,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,steerInvert:0,settle:180,neutral:91,spin:105,bump:78,bumpMs:170,bumpWait:100,post:300,debounce:15,polE:0,polC:0,cycleMax:6000,indexMax:5000,watchdog:1800,spacing:3,wheelbase:20,width:20,length:32,radiusL:40,radiusR:40,offset:16,trim:0};
+const values={speed:120,smartSpeed:1,curveSlow:15,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,steerInvert:0,settle:180,neutral:91,spin:105,bump:78,bumpMs:170,bumpWait:100,post:300,debounce:15,polE:0,polC:0,cycleMax:6000,indexMax:5000,watchdog:1800,spacing:3,wheelbase:20,width:20,length:32,radiusL:40,radiusR:40,offset:16,trim:0};
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const browser=await chromium.launch({headless:true});
@@ -24,7 +24,7 @@ const values={speed:120,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,
    if(mode===1&&done>=target){state='idle';mode=0}
    if(!stock)state='empty';status();
   },75)}
-  const rx={writeValueWithResponse:async bytes=>{incoming+=dec.decode(bytes);let lines=incoming.split('\n');incoming=lines.pop();for(const line of lines){const [cmd,a,b,c]=line.split(' ');if(cmd==='GET'){for(const [k,v] of Object.entries(config))notify('C '+k+' '+v);notify('A CONFIG')}else if(cmd==='PING'){}else if(cmd==='STATUS')status();else if(cmd==='RUN'){job=Number(a);done=0;target=Number(c);state='run';mode=1;notify('A RUN');status();startTick()}else if(cmd==='PAUSE'){if(state==='run')state='paused';notify('A PAUSE');status()}else if(cmd==='RESUME'){state='run';notify('A RESUME');status()}else if(cmd==='CANCEL'){state='idle';mode=0;notify('A CANCEL');status()}else if(cmd==='SET'){config[a]=Number(b);notify('A SET '+a)}else if(cmd==='SAVE'){notify('A SAVE')}else if(cmd==='FULL'){stock=133;state=done<target?'run':'idle';notify('A FULL');status()}else{notify('A '+cmd)}}}};
+  const rx={writeValueWithResponse:async bytes=>{incoming+=dec.decode(bytes);let lines=incoming.split('\n');incoming=lines.pop();for(const line of lines){const [cmd,a,b,c]=line.split(' ');if(cmd==='GET'){for(const [k,v] of Object.entries(config))notify('C '+k+' '+v);notify('A CONFIG')}else if(cmd==='PING'){}else if(cmd==='STATUS')status();else if(cmd==='STATS')notify('T '+[total,total*30,0,total*1500,1500,1000].join(' '));else if(cmd==='RUN'){job=Number(a);done=0;target=Number(c);state='run';mode=1;notify('A RUN');status();startTick()}else if(cmd==='PAUSE'){if(state==='run')state='paused';notify('A PAUSE');status()}else if(cmd==='RESUME'){state='run';notify('A RESUME');status()}else if(cmd==='CANCEL'){state='idle';mode=0;notify('A CANCEL');status()}else if(cmd==='SET'){config[a]=Number(b);notify('A SET '+a)}else if(cmd==='SAVE'){notify('A SAVE')}else if(cmd==='FULL'){stock=133;state=done<target?'run':'idle';notify('A FULL');status()}else{notify('A '+cmd)}}}};
   tx.startNotifications=async()=>tx;
   const gatt={connected:true,connect:async()=>gatt,disconnect:()=>{gatt.connected=false;clearInterval(tick);dev.dispatchEvent(new Event('gattserverdisconnected'))},getPrimaryService:async()=>({getCharacteristic:async id=>id.startsWith('3de10002')?rx:tx})};
   dev.gatt=gatt;dev.name='Carlo.Mes Domino Studio';
@@ -47,8 +47,23 @@ const values={speed:120,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,
  assert.equal(await page.locator('#showPlan').isChecked(),false);
  const demoRect=await page.locator('#board').boundingBox();
  await page.mouse.move(demoRect.x+demoRect.width*.2,demoRect.y+demoRect.height*.5);await page.mouse.down();await page.mouse.move(demoRect.x+demoRect.width*.35,demoRect.y+demoRect.height*.5,{steps:10});await page.mouse.up();
+ const demoCount=await page.locator('#routeCount').textContent();
+ await page.locator('[data-rotation="90"]').click();
+ assert.equal(await page.locator('#areaW').inputValue(),'200');
+ assert.equal(await page.locator('#routeCount').textContent(),demoCount);
+ await page.locator('[data-rotation="0"]').click();
+ await page.locator('#mirrorPath').click();await page.locator('#reversePath').click();
+ assert.equal(await page.locator('#routeCount').textContent(),demoCount);
+ assert.equal(await page.locator('#preflight .ok').count(),4);
+ assert.ok((await page.locator('#routeTime').textContent()).includes('≈'));
  await page.locator('#startPath').click();await page.locator('#modalOk').click();
  await page.getByText('Dimostrazione completata!',{exact:true}).waitFor();await page.locator('#modalOk').click();
+ await page.locator('#editor [data-go="designer"]').click();await page.locator('#designer [data-go="dashboard"]').click();
+ await page.locator('#dashboard [data-go="creations"]').click();
+ assert.equal(await page.locator('#creationGrid .gallery-card').count(),1);
+ await page.locator('#creations [data-go="dashboard"]').click();
+ await page.locator('#dashboard [data-go="statistics"]').click();
+ assert.equal(await page.locator('#statCycles').textContent(),demoCount);
  await page.locator('#gear').click();await page.locator('#cfg-speed').fill('140');await page.locator('#saveConfig').click();await page.locator('#modalOk').click();
  await page.waitForFunction(()=>document.querySelector('#cfgStatus').textContent==='Salvati nella demo');
  assert.equal(await page.evaluate(()=>window.bleRequests),0);
@@ -56,6 +71,9 @@ const values={speed:120,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,
  assert.equal(await page.locator('#dashboard').isVisible(),false);
  await page.locator('#connect').click();
  await page.locator('#dashboard').waitFor({state:'visible'});
+ await page.locator('#dashboard [data-go="creations"]').click();
+ assert.equal(await page.locator('#creationGrid .gallery-card').count(),0);
+ await page.locator('#creations [data-go="dashboard"]').click();
  await page.locator('#dashboard [data-go="designer"]').click();
  await page.locator('#designer').waitFor({state:'visible'});
  assert.equal(await page.evaluate(()=>window.bleRequests),1);
@@ -97,7 +115,7 @@ const values={speed:120,motorInvert:0,ramp:0,brake:0,center:90,left:40,right:40,
  await page.locator('#pausePath').click();await page.waitForFunction(()=>document.querySelector('#pausePath').textContent.includes('Riprendi'));
  await page.locator('#pausePath').click();await page.getByText('Missione completata!',{exact:true}).waitFor();await page.locator('#modalOk').click();
  await page.locator('#gear').click();await page.locator('#settings').waitFor({state:'visible'});
- assert.equal(await page.locator('#cfg-speed').inputValue(),'120');await page.locator('#cfg-speed').fill('128');
+ assert.equal(await page.locator('#cfg-speed').inputValue(),'120');await page.locator('#cfg-speed').fill('128');await page.locator('#cfg-curveSlow').fill('22');
  await page.locator('#saveConfig').click();await page.locator('#modalOk').click();
  await page.waitForFunction(()=>document.querySelector('#cfgStatus').textContent==='Salvati nell’ESP32');
  await page.setViewportSize({width:390,height:844});await page.locator('#settings [data-go="dashboard"]').click();

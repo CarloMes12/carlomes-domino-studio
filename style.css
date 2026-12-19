@@ -25,3 +25,21 @@ main{max-width:1480px;padding:30px clamp(18px,4vw,48px) 48px;margin:auto;min-hei
 #dashboard .home-grid{margin-top:0}
 .board-foot .legend.raw{background:#80b8ff}
 @media(max-width:700px){.entry-hero{margin:0 auto;min-height:0}.entry-hero .hero-copy{padding:27px 22px}.entry-hero .hero-visual{min-height:140px;max-height:210px}.entry-hero .hero-visual canvas{max-height:210px}.entry-actions{max-width:none}.entry-downloads{margin-top:20px}.top-actions{flex-wrap:wrap;justify-content:flex-end;gap:6px}#exitDemo{font-size:11px;padding:7px 9px;min-height:32px}.connection.demo{font-size:10px;padding:5px 8px}}
+
+.rotation-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:12px 0}
+.rotation-grid button{padding-inline:6px;min-width:0}
+.rotation-grid button[aria-pressed=true]{background:#244a76;border-color:#76b1ff;color:#e5f0ff}
+.estimate-time{display:flex;flex-direction:column;gap:7px;padding:14px;margin-top:12px;background:#0f1929;border:1px solid #293b51;border-radius:12px}
+.estimate-time small,.preflight small{color:#9eafc6}
+.estimate-time b{font-size:1.35rem}
+.preflight{display:grid;gap:7px;margin:12px 0;font-size:.86rem}
+.preflight div{display:flex;gap:9px;align-items:baseline;color:#f3be78}
+.preflight div.ok{color:#7bdfb5}
+.preflight div span:last-child{color:#c0cee1}
+.usage-grid{margin:18px 0}
+.usage-grid b{overflow-wrap:anywhere}
+#historyEmpty{margin-top:16px}
+#creations .gallery-card{min-width:0}
+#creations .gallery-card small{line-height:1.5}
+
+@media (min-width:391px) and (max-width:530px){.editor-side{grid-template-columns:1fr}.execution{grid-column:auto}}

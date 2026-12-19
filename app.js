@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id),P=window.DominoPlanner,SERVICE='3de10001-61ac-4f16-8732-ccad10260001',RX='3de10002-61ac-4f16-8732-ccad10260001',TX='3de10003-61ac-4f16-8732-ccad10260001';
 const CAP=133,storeKey='carloMes.domino.draft.v1',runKey='carloMes.domino.run.v1';
 const fields=[
- ['Motore principale','speed','Velocità PWM',120,50,255,1],['Motore principale','motorInvert','Inverti direzione',0,0,1,1,'bool'],['Motore principale','ramp','Accelerazione (ms)',0,0,1000,10],['Motore principale','brake','Frenata (ms)',0,0,250,10],['Motore principale','post','Dopo scatto (ms)',300,30,1000,10],
+ ['Motore principale','speed','Velocità PWM',120,50,255,1],['Motore principale','smartSpeed','Velocità intelligente',1,0,1,1,'bool'],['Motore principale','curveSlow','Rallentamento massimo curve (%)',15,0,40,1],['Motore principale','motorInvert','Inverti direzione',0,0,1,1,'bool'],['Motore principale','ramp','Accelerazione (ms)',0,0,1000,10],['Motore principale','brake','Frenata (ms)',0,0,250,10],['Motore principale','post','Dopo scatto (ms)',300,30,1000,10],
  ['Sterzo','center','Centro servo (°)',90,45,135,1],['Sterzo','left','Escursione sinistra (°)',40,5,60,1],['Sterzo','right','Escursione destra (°)',40,5,60,1],['Sterzo','steerInvert','Inverti sterzo',0,0,1,1,'bool'],['Sterzo','settle','Attesa sterzo (ms)',180,0,1000,10],['Sterzo','trim','Correzione traiettoria (%)',0,-15,15,.5],
  ['Carosello','neutral','Servo neutro',91,80,100,1],['Carosello','spin','Rotazione servo',105,65,125,1],['Carosello','bump','Riallineamento inverso',78,65,125,1],['Carosello','bumpMs','Durata inversione (ms)',170,0,500,10],['Carosello','bumpWait','Pausa inversione (ms)',100,0,500,10],
  ['Microswitch e sicurezza','debounce','Antirimbalzo (ms)',15,3,80,1],['Microswitch e sicurezza','polE','Espulsore: attivo HIGH',0,0,1,1,'bool'],['Microswitch e sicurezza','polC','Carosello: attivo HIGH',0,0,1,1,'bool'],['Microswitch e sicurezza','cycleMax','Timeout ciclo (ms)',6000,1000,15000,100],['Microswitch e sicurezza','indexMax','Timeout carosello (ms)',5000,1000,15000,100],['Microswitch e sicurezza','watchdog','Timeout BLE (ms)',1800,800,4000,100],
@@ -15,6 +15,53 @@ let status={state:'offline',stock:-1,col:1,total:0,job:0,done:0,target:0,home:0,
 let page='home',toastTimer=0,modalResolve=null,modalKind='',emptyShown=false,lastFault='',configBusy=false;
 let name='Nuovo percorso',points=[],area=[300,200],history=[],future=[],scaleBase=null,plan=P.plan([],cfg,area),drawing=false,layout=null,simPos=-1,simTimer=null,run=null;
 let calibrationRun=null;
+let rotation=0,configReady=false,modernFirmware=false,usage=null;
+let soundEnabled=readStorage('carloMes.domino.sound')!==false,audio=null,wasEmpty=false;
+const optionalKeys=['smartSpeed','curveSlow'];
+function unlockAudio(){
+ if(!soundEnabled)return;
+ try{const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)return;if(!audio)audio=new Audio();if(audio.state==='suspended')audio.resume().catch(()=>{});}catch{}
+}
+document.addEventListener('pointerdown',unlockAudio,{passive:true});
+document.addEventListener('keydown',unlockAudio);
+function playSound(kind){
+ if(!soundEnabled||!audio||audio.state!=='running')return;
+ try{const notes=kind==='done'?[523,659,784]:kind==='empty'?[440,330,440]:[220,165,220];
+ notes.forEach((f,i)=>{const o=audio.createOscillator(),g=audio.createGain(),t=audio.currentTime+i*.22;o.frequency.value=f;o.type='sine';g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.14,t+.025);g.gain.exponentialRampToValueAtTime(.001,t+.19);o.connect(g);g.connect(audio.destination);o.start(t);o.stop(t+.21)})}catch{}
+}
+$('soundEnabled').checked=soundEnabled;
+$('soundEnabled').onchange=()=>{soundEnabled=$('soundEnabled').checked;saveStorage('carloMes.domino.sound',soundEnabled);if(soundEnabled){unlockAudio();setTimeout(()=>playSound('done'),120)}};
+$('testSound').onclick=()=>{if(!soundEnabled){toast('Attiva prima gli avvisi sonori.');return}unlockAudio();setTimeout(()=>playSound('done'),120)};
+function durationText(ms){if(!Number.isFinite(ms))return '—';const sec=Math.max(0,Math.round(ms/1000)),h=Math.floor(sec/3600),m=Math.floor(sec%3600/60);return (h?h+' h ':'')+(m?m+' min ':'')+(h?'':sec%60+' s')||'0 s'}
+function updateStats(){
+ $('statsDescription').textContent=demo?'Contatori della sessione virtuale. Nessun dato scritto nell’ESP32.':'Totali conservati nella memoria del robot, anche cambiando telefono.';
+ $('statsBadge').textContent=usage?(demo?'Demo':'Memoria ESP32'):(connected&&!connecting&&!modernFirmware?'Aggiorna firmware':'In attesa');
+ $('statCycles').textContent=usage?usage.cycles.toLocaleString('it-IT'):'—';
+ $('statDistance').textContent=usage?(usage.distanceMm/1000).toLocaleString('it-IT',{maximumFractionDigits:2})+' m':'—';
+ $('statReloads').textContent=usage?usage.reloads.toLocaleString('it-IT'):'—';
+ $('statTime').textContent=usage?durationText(usage.activeMs):'—';
+}
+function creationKey(){return 'carloMes.domino.creations.v1'+(demo?'.demo':'')}
+function getCreations(){const rows=readStorage(creationKey());return Array.isArray(rows)?rows:[]}
+function saveCreation(r){
+ const row={project:r.project,date:new Date().toISOString(),cycles:r.total,duration:Math.max(0,Date.now()-r.started)};
+ const rows=[row,...getCreations()].slice(0,20);
+ try{localStorage.setItem(creationKey(),JSON.stringify(rows));}catch{toast('Spazio di archiviazione esaurito: salva il disegno in TXT.')}
+}
+function buildCreations(){
+ const rows=getCreations();$('creationGrid').replaceChildren();$('historyEmpty').classList.toggle('hidden',rows.length>0);$('clearCreations').disabled=!rows.length;
+ $('historyDescription').textContent=demo?'Archivio delle prove virtuali, separato dalle creazioni reali.':'Gli ultimi 20 percorsi completati sono salvati in questo browser. Riaprili o esportali in TXT.';
+ for(const r of rows){
+  if(!r.project||!Array.isArray(r.project.points)||r.project.points.length<2)continue;
+  const b=document.createElement('button');b.className='gallery-card';
+  const canvas=document.createElement('canvas');canvas.width=300;canvas.height=210;drawMini(canvas,r.project.points);
+  const title=document.createElement('b');title.textContent=r.project.name;
+  const detail=document.createElement('small');detail.textContent=new Date(r.date).toLocaleDateString('it-IT')+' · '+r.cycles+' domino · '+durationText(r.duration);
+  b.append(canvas,title,detail);b.onclick=()=>{setProject(r.project);dirtyDraft()};$('creationGrid').append(b);
+ }
+}
+$('clearCreations').onclick=async()=>{if(await modal('Cancellare l’archivio?','I percorsi di questo archivio saranno eliminati dal browser. I file TXT già scaricati e le statistiche del robot restano invariati.',{ok:'Cancella archivio',cancel:'Annulla',style:'warn'})){saveStorage(creationKey(),null);buildCreations()}};
+
 let manualHeld=false,manualAngle=0,manualSent=0,steerTimer=0;
 function readStorage(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}}
 function saveStorage(k,v){try{if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,JSON.stringify(v));}catch{/* storage may be unavailable */}}
@@ -52,6 +99,8 @@ function nav(to){
  page=to;document.querySelectorAll('.page').forEach(p=>p.classList.toggle('hidden',p.id!==to));if(location.hash!=='#'+to)historyReplace(to);
  if(to==='editor'){requestAnimationFrame(()=>{sizeBoard();renderBoard()});updateEditor()}
  if(to==='gallery')buildGallery();
+ if(to==='creations')buildCreations();
+ if(to==='statistics'){updateStats();if(modernFirmware&&!demo)send('STATS').catch(()=>{})}
  if(to==='designer')$('restoreDraft').classList.toggle('hidden',!readStorage(draftKey())&&(demo||!readStorage(runKey)));
  if(to==='live')drawStock();window.scrollTo({top:0,behavior:'instant'});
 }
@@ -75,14 +124,14 @@ function showConn(){
 function resetSession(){
  if(pending){clearTimeout(pending.timer);pending.reject(Error('Sessione terminata'));pending=null}
  clearInterval(virtualTimer);virtualTimer=null;virtual=null;clearTimeout(steerTimer);manualHeld=false;manualAngle=0;manualSent=0;calibrationRun=null;
- simStop();run=null;drawing=false;points=[];history=[];future=[];scaleBase=null;name='Nuovo percorso';area=[300,200];cfg={...defaults};fillConfig();$('cfgStatus').textContent='Valori iniziali';$('calState').textContent='Pronta';$('areaW').value=300;$('areaH').value=200;$('scale').value=100;$('scaleLabel').textContent='100%';$('showPlan').checked=false;
+ simStop();run=null;drawing=false;rotation=0;configReady=false;modernFirmware=false;usage=null;wasEmpty=false;updateStats();points=[];history=[];future=[];scaleBase=null;name='Nuovo percorso';area=[300,200];cfg={...defaults};fillConfig();$('cfgStatus').textContent='Valori iniziali';$('calState').textContent='Pronta';$('areaW').value=300;$('areaH').value=200;$('scale').value=100;$('scaleLabel').textContent='100%';$('showPlan').checked=false;
  status={state:'offline',stock:-1,col:1,total:0,job:0,done:0,target:0,home:0,e:0,c:0,mode:0,fault:'-'};emptyShown=false;lastFault='';configBusy=false;stale=false;replan();
 }
 function enterDemo(){
  if(connected||connecting)return;
- resetSession();demo=true;connected=true;virtual={...status,state:'idle',stock:CAP,home:1,config:{...defaults},saved:{...defaults}};
+ resetSession();demo=true;connected=true;configReady=true;modernFirmware=true;usage={cycles:0,distanceMm:0,reloads:0,activeMs:0,cycleMs:1500,indexMs:1000};unlockAudio();virtual={...status,state:'idle',stock:CAP,home:1,config:{...defaults},saved:{...defaults}};
  virtualTimer=setInterval(()=>{if(!demo||!virtual||virtual.state!=='run')return;
-  virtual.stock--;virtual.total++;virtual.done++;virtual.e=1-virtual.e;virtual.col=Math.min(7,Math.floor((CAP-virtual.stock)/19)+1);virtual.c=virtual.stock%19===0?1:0;
+  virtual.stock--;virtual.total++;virtual.done++;usage.cycles++;usage.distanceMm+=Math.round(cfg.spacing*10);usage.activeMs+=usage.cycleMs;if(virtual.stock&&virtual.stock%19===0)usage.activeMs+=usage.indexMs;updateStats();virtual.e=1-virtual.e;virtual.col=Math.min(7,Math.floor((CAP-virtual.stock)/19)+1);virtual.c=virtual.stock%19===0?1:0;
   if(virtual.mode===1&&virtual.done>=virtual.target){virtual.state='idle';virtual.mode=0}
   if(!virtual.stock)virtual.state='empty';virtualStatus();
  },120);
@@ -112,7 +161,7 @@ function demoSend(line){
   case 'PAUSE':if(v.state==='run')v.state='paused';break;
   case 'RESUME':if(v.state==='paused')v.state='run';break;
   case 'CANCEL':case 'ENDMAN':v.state='idle';v.mode=0;break;
-  case 'FULL':v.stock=CAP;v.col=1;v.state=v.mode===1&&v.done<v.target?'run':'idle';if(v.mode===2)v.mode=0;break;
+  case 'FULL':if(v.stock<CAP){usage.reloads++;updateStats()}v.stock=CAP;v.col=1;v.state=v.mode===1&&v.done<v.target?'run':'idle';if(v.mode===2)v.mode=0;break;
   case 'HOME':v.home=1;v.state='idle';v.stock=-1;break;
   case 'INDEX':v.col=v.col%7+1;v.c=1-v.c;v.stock=-1;break;
   case 'REVERSE':v.home=0;v.stock=-1;v.state='idle';break;
@@ -121,6 +170,7 @@ function demoSend(line){
 }
 $('enterDemo').onclick=enterDemo;$('exitDemo').onclick=exitDemo;
 async function connect(){
+ unlockAudio();
  if(demo)return;
  if(connected){if(await modal('Disconnettere il robot?','La macchina verrà fermata e il percorso rimarrà in pausa, se possibile.',{ok:'Disconnetti',cancel:'Resta connesso',icon:'⌁'})){try{await send('PAUSE')}catch{}device?.gatt?.disconnect()}return}
  if(connecting)return;
@@ -134,7 +184,7 @@ async function connect(){
   recv='';tx.addEventListener('characteristicvaluechanged',onNotification);await tx.startNotifications();
   connected=true;stale=false;lastStatusAt=Date.now();lastFault='';emptyShown=false;writeChain=Promise.resolve();
   await send('PING');await send('STATUS');heartbeat=setInterval(()=>{if(!connected)return;send('PING').catch(()=>{});if(Date.now()-lastStatusAt>Math.max(3000,cfg.watchdog+800)){stale=true;showConn();}},400);
-  try{await getConfig()}catch(e){toast('Configurazione non letta: '+e.message)}
+  try{await getConfig();if(modernFirmware)await send('STATS')}catch(e){toast('Configurazione non letta: '+e.message)}
   connecting=false;showConn();toast('Robot collegato via Bluetooth');nav('dashboard');
  }catch(e){if(device?.gatt?.connected)device.gatt.disconnect();disconnected();if(e.name!=='NotFoundError')toast('Connessione non riuscita: '+e.message)}
  finally{connecting=false;showConn()}
@@ -177,12 +227,16 @@ function handleLine(line){
   if(pending){clearTimeout(pending.timer);const a=pending;pending=null;a.reject(Error(e))}else toast(e);
  }else if(line.startsWith('C ')){
   const [,k,v]=line.split(' ');if(k in defaults&&Number.isFinite(Number(v)))cfgIncoming[k]=Number(v);
+ }else if(line.startsWith('T ')){
+  const a=line.slice(2).split(' ').map(Number);if(a.length!==6||a.some(n=>!Number.isFinite(n)||n<0))return;
+  usage={cycles:a[0],distanceMm:a[1],reloads:a[2],activeMs:a[3],cycleMs:a[4],indexMs:a[5]};updateStats();updateEditor();
  }else if(line.startsWith('S ')){
   const a=line.split(' ');if(a.length!==13)return;
   const nums=a.slice(2,12).map(Number);if(nums.some(n=>!Number.isFinite(n)))return;
   status={state:a[1],stock:nums[0],col:nums[1],total:nums[2],job:nums[3],done:nums[4],target:nums[5],home:nums[6],e:nums[7],c:nums[8],mode:nums[9],fault:a[12]};
+  if(status.state==='empty'&&!wasEmpty&&!(run&&status.job===run.job&&run.before+status.done>=run.total))playSound('empty');wasEmpty=status.state==='empty';
   lastStatusAt=Date.now();if(stale){stale=false;showConn()}processRun();processCalibration();refresh();maybeRefill();
-  if(status.state==='fault'&&lastFault!==status.fault){lastFault=status.fault;toast(errorLabel(status.fault))}
+  if(status.state==='fault'&&lastFault!==status.fault){lastFault=status.fault;playSound('fault');toast(errorLabel(status.fault))}
   else if(status.state!=='fault')lastFault='';
  }
 }
@@ -190,11 +244,11 @@ function errorLabel(code){return ({EJECTOR_TIMEOUT:'Espulsore: microswitch non r
 async function action(line,success){if(!connected||stale){toast('Connetti il robot prima di continuare.');return false}try{await request(line,line.split(' ')[0]);if(success)toast(success);return true}catch(e){toast(e.message);return false}}
 async function getConfig(){
  cfgIncoming={};await request('GET','CONFIG',9000);
- if(!fields.every(f=>f[1] in cfgIncoming))throw Error('Configurazione incompleta');
- cfg={...cfgIncoming};fillConfig();replan();$('cfgStatus').textContent=demo?'Valori dimostrativi':'Letti dal robot';return cfg;
+ if(!fields.every(f=>optionalKeys.includes(f[1])||f[1] in cfgIncoming))throw Error('Configurazione incompleta');
+ modernFirmware=optionalKeys.every(k=>k in cfgIncoming);configReady=true;cfg={...defaults,...cfgIncoming};if(!modernFirmware)cfg.smartSpeed=0;updateStats();fillConfig();replan();$('cfgStatus').textContent=demo?'Valori dimostrativi':'Letti dal robot';return cfg;
 }
 function refresh(){
- const ready=connected&&!stale&&status.home===1&&status.stock>=0;
+ const ready=connected&&!stale&&configReady&&status.home===1&&status.stock>=0;
  $('liveStatus').textContent=connected?stateLabel(status.state):'Non connesso';
  $('columnLabel').textContent=status.stock>=0?'Colonna '+status.col+' / 7':'7 colonne';
  $('stockLive').textContent=connected&&status.stock>=0?status.stock:'—';$('totalLive').textContent=connected?status.total:'—';
@@ -211,11 +265,11 @@ function refresh(){
  $('liveStop').disabled=!connected||idle;$('endManual').disabled=!connected||status.mode!==2;$('liveSteer').disabled=!available||(!idle&&status.mode!==2);
  ['left','right','center'].forEach(id=>$(id).disabled=$('liveSteer').disabled);
  ['applyConfig','saveConfig','loadConfig','defaultConfig'].forEach(id=>$(id).disabled=!(available&&idle&&!configBusy));
- drawStock();updateEditor();
+ optionalKeys.forEach(k=>{$('cfg-'+k).disabled=!modernFirmware});drawStock();updateEditor();
 }
 function stateLabel(s){return({offline:'Non connesso',idle:'Fermo',run:'In movimento',index:'Cambio colonna',paused:'In pausa',empty:'Carosello vuoto',fault:'Riallineamento necessario',test:'Test in corso'})[s]||s}
-function snapshot(){return {name,width:area[0],height:area[1],points:points.map(p=>p.slice())}}
-function restore(s){points=s.points.map(p=>p.slice());name=s.name;area=[s.width,s.height];$('areaW').value=area[0];$('areaH').value=area[1];scaleBase=null;$('scale').value=100;$('scaleLabel').textContent='100%';if(page==='editor')sizeBoard();replan()}
+function snapshot(){return {name,width:area[0],height:area[1],rotation,points:points.map(p=>p.slice())}}
+function restore(s){rotation=[0,90,180,270].includes(s.rotation)?s.rotation:0;points=s.points.map(p=>p.slice());name=s.name;area=[s.width,s.height];$('areaW').value=area[0];$('areaH').value=area[1];scaleBase=null;$('scale').value=100;$('scaleLabel').textContent='100%';if(page==='editor')sizeBoard();replan()}
 function remember(){history.push(snapshot());if(history.length>50)history.shift();future=[];scaleBase=null}
 function draftKey(){return demo?storeKey+'.demo':storeKey}
 function dirtyDraft(){saveStorage(draftKey(),points.length>1?snapshot():null)}
@@ -232,22 +286,41 @@ $('restoreDraft').onclick=async()=>{
 };
 function download(filename,data){const blob=new Blob([JSON.stringify(data,null,2)],{type:'text/plain;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 function cleanName(s){return s.replace(/[<>:"/\\|?*\x00-\x1f]/g,'-').trim().slice(0,100)||'Percorso'}
-$('savePath').onclick=async()=>{if(points.length<2){toast('Disegna prima un percorso.');return}const label=await modal('Salva la tua creazione','Dai un nome al percorso. Potrai importarlo nuovamente da qualsiasi dispositivo.',{input:name==='Nuovo percorso'?'Il mio percorso':name,ok:'Scarica TXT',cancel:'Annulla',icon:'↓'});if(typeof label!=='string'||!label.trim())return;name=label.trim();download(cleanName(name)+'.txt',{format:'CarloMes-DominoStudio',version:1,name,units:'cm',canvas:{width:area[0],height:area[1]},startHeading:Math.round(plan.heading*180/Math.PI*100)/100,points:points.map(p=>p.map(x=>Math.round(x*100)/100))});dirtyDraft();updateEditor();toast('Percorso salvato')};
+$('savePath').onclick=async()=>{if(points.length<2){toast('Disegna prima un percorso.');return}const label=await modal('Salva la tua creazione','Dai un nome al percorso. Potrai importarlo nuovamente da qualsiasi dispositivo.',{input:name==='Nuovo percorso'?'Il mio percorso':name,ok:'Scarica TXT',cancel:'Annulla',icon:'↓'});if(typeof label!=='string'||!label.trim())return;name=label.trim();download(cleanName(name)+'.txt',{format:'CarloMes-DominoStudio',version:1,name,units:'cm',canvas:{width:area[0],height:area[1]},rotation,startHeading:Math.round(plan.heading*180/Math.PI*100)/100,points:points.map(p=>p.map(x=>Math.round(x*100)/100))});dirtyDraft();updateEditor();toast('Percorso salvato')};
 function replan(){if(drawing)return;if(!run&&(simTimer||simPos>=0))simStop();plan=P.plan(points,cfg,area);updateEditor();renderBoard()}
+function checks(){
+ return [
+  [connected&&!stale&&!connecting,demo?'Sessione virtuale':'Bluetooth attivo'],
+  [configReady&&status.home===1&&status.state==='idle','Robot allineato e fermo'],
+  [plan.steps.length>0&&!plan.invalid&&!plan.blocked,'Percorso compatibile con la calibrazione'],
+  [status.stock>0,status.stock>0?status.stock+' domino disponibili':'Carosello da caricare']
+ ];
+}
+function renderChecklist(){
+ const el=$('preflight');el.classList.toggle('hidden',!!run);
+ el.replaceChildren();
+ for(const [ok,label] of checks()){
+  const line=document.createElement('div');line.className=ok?'ok':'';
+  const marker=document.createElement('span');marker.textContent=ok?'✓':'○';const t=document.createElement('span');t.textContent=label;line.append(marker,t);el.append(line);
+ }
+}
 function updateEditor(){
  $('editorName').textContent=name;$('drawHint').classList.toggle('hidden',points.length>0);
  ['undo','redo','clear','savePath','simBtn','areaW','areaH','scale','fitPath','adaptPath'].forEach(id=>$(id).disabled=!!run);
  $('adaptPath').disabled=!!run||points.length<2;
+ for(const b of document.querySelectorAll('[data-rotation]')){b.disabled=!!run||points.length<2;b.setAttribute('aria-pressed',String(Number(b.dataset.rotation)===rotation))}
+ $('mirrorPath').disabled=$('reversePath').disabled=!!run||points.length<2;
  $('undo').disabled=!!run||!history.length;$('redo').disabled=!!run||!future.length;
  $('routeLength').textContent=(plan.length/100).toLocaleString('it-IT',{maximumFractionDigits:2})+' m';
- const count=run?run.total:plan.steps.length,stock=connected&&status.stock>=0?status.stock:CAP;
+ const count=run?run.total:plan.steps.length,stock=connected&&status.stock>=0?status.stock:CAP,remaining=run?Math.max(0,run.total-run.completed):count;
  $('routeCount').textContent=count;$('routeStock').textContent=connected&&status.stock>=0?status.stock:'—';
- $('routeRefills').textContent=Math.max(0,Math.ceil((count-stock)/CAP));
+ $('routeRefills').textContent=Math.max(0,Math.ceil((remaining-stock)/CAP));
+ $('routeTime').textContent=count?'≈ '+durationText(P.estimateTime(remaining,stock,usage?.cycleMs,usage?.indexMs)):'—';$('timeLabel').textContent=run?'Tempo residuo stimato · ricariche escluse':'Tempo stimato · ricariche escluse';renderChecklist();
  $('warnings').replaceChildren();for(const warning of plan.warnings){const d=document.createElement('div');d.className='warning';d.textContent='⚠ '+warning;$('warnings').append(d)}
  if(!plan.warnings.length&&count){const d=document.createElement('div');d.className='warning good';d.textContent='✓ Traiettoria stimata pronta';$('warnings').append(d)}
  const done=run?run.completed:0,pct=count?Math.min(100,Math.round(done/count*100)):0;
  $('runBar').style.width=pct+'%';$('runProgress').textContent=done+' / '+count;$('runPercent').textContent=pct+'%';
- $('startPath').disabled=!!run||!connected||stale||!status.home||status.stock<=0||status.state!=='idle'||!count||plan.invalid||plan.blocked;
+ $('startPath').disabled=!!run||!checks().every(c=>c[0]);
  $('startPath').classList.toggle('hidden',!!run);
  $('runTitle').textContent=run?(run.hold?'Percorso in pausa':'Creazione in corso'):'Pronto a partire?';
  $('runBadge').textContent=run?(run.hold?'In pausa':stateLabel(status.state)):'In attesa';$('runBadge').className='tag '+(run?(run.hold?'gold':'green'):'');
@@ -258,7 +331,14 @@ function updateEditor(){
 }
 $('undo').onclick=()=>{if(!history.length||run)return;future.push(snapshot());restore(history.pop());dirtyDraft()};
 $('redo').onclick=()=>{if(!future.length||run)return;history.push(snapshot());restore(future.pop());dirtyDraft()};
-$('clear').onclick=()=>{if(run)return;remember();points=[];replan();saveStorage(draftKey(),null)};
+$('clear').onclick=()=>{if(run)return;remember();points=[];rotation=0;replan();saveStorage(draftKey(),null)};
+document.querySelectorAll('[data-rotation]').forEach(b=>b.onclick=()=>{
+ const next=Number(b.dataset.rotation);if(run||points.length<2||rotation===next)return;
+ remember();const result=P.rotatePath(points,area,next-rotation);
+ rotation=next;points=result.points;area=result.area;$('areaW').value=area[0];$('areaH').value=area[1];sizeBoard();replan();dirtyDraft();
+});
+$('mirrorPath').onclick=()=>{if(run||points.length<2)return;remember();points=points.map(([x,y])=>[area[0]-x,y]);replan();dirtyDraft()};
+$('reversePath').onclick=()=>{if(run||points.length<2)return;remember();points=points.slice().reverse();replan();dirtyDraft()};
 function changeArea(){if(run)return;let w=P.clamp(Number($('areaW').value)||300,50,2000),h=P.clamp(Number($('areaH').value)||200,50,2000);remember();area=[w,h];$('areaW').value=w;$('areaH').value=h;sizeBoard();replan();dirtyDraft()}
 $('areaW').onchange=changeArea;$('areaH').onchange=changeArea;
 $('scale').onpointerdown=()=>{if(run)return;history.push(snapshot());future=[];scaleBase=points.map(p=>p.slice())};
@@ -277,7 +357,7 @@ $('adaptPath').onclick=async()=>{
  const body='Il sito propone una versione arrotondata e, se necessario, più grande, compatibile con i raggi di sterzata impostati. Area proposta: '+candidate.width+' × '+candidate.height+' cm. Puoi tornare al disegno originale con Annulla.';
  if(!await modal('Adattare il percorso?',body,{ok:'Applica adattamento',cancel:'Mantieni originale',icon:'↗'}))return;
  if(page!=='editor'||run||JSON.stringify(snapshot())!==JSON.stringify(original))return;
- remember();simStop();restore({name:original.name,width:candidate.width,height:candidate.height,points:candidate.points});sizeBoard();dirtyDraft();toast('Percorso adattato · disegno originale recuperabile con Annulla');
+ remember();simStop();restore({name:original.name,width:candidate.width,height:candidate.height,rotation:original.rotation,points:candidate.points});sizeBoard();dirtyDraft();toast('Percorso adattato · disegno originale recuperabile con Annulla');
 };
 $('showPlan').onchange=()=>{if(!$('showPlan').checked&&!run)simStop();renderBoard()};
 function sizeBoard(){
@@ -319,10 +399,11 @@ $('simBtn').onclick=()=>{if(run)return;if(plan.blocked){toast('Adatta prima il d
 function persistRun(){if(demo)return;if(run){const {sending,...r}=run;saveStorage(runKey,r)}else saveStorage(runKey,null)}
 function newJobId(){return Math.floor(Math.random()*2000000000)+1}
 $('startPath').onclick=async()=>{
- if(!plan.steps.length||plan.invalid||plan.blocked||run||!connected||status.state!=='idle'||status.stock<=0)return;
+ if(run||!checks().every(c=>c[0]))return;unlockAudio();
  const message=demo?'Il percorso sarà eseguito soltanto dal robot virtuale. Nessun dispositivo sarà contattato.': 'Posiziona il robot sul punto verde e orientalo secondo la freccia. Controlla che l’intero spazio sia libero.\n'+plan.steps.length+' domino previsti.'+(plan.warnings.length?'\n\n'+plan.warnings.join('\n'):'');
- if(!await modal('Pronto a creare?',message,{ok:demo?'Avvia dimostrazione':'Avvia il robot',cancel:'Annulla',icon:'▷',style:plan.warnings.length?'warn':'success'}))return;
- if(!connected||stale||status.state!=='idle')return toast('Robot non pronto.');
+ const report=checks().map(c=>'✓ '+c[1]).join('\n')+'\nTempo stimato: '+durationText(P.estimateTime(plan.steps.length,status.stock,usage?.cycleMs,usage?.indexMs))+' (senza pause di ricarica).';
+ if(!await modal('Pronto a creare?',report+'\n\n'+message,{ok:demo?'Avvia dimostrazione':'Avvia il robot',cancel:'Annulla',icon:'▷',style:plan.warnings.length?'warn':'success'}))return;
+ if(run||!checks().every(c=>c[0]))return toast('Robot non pronto.');
  simStop();$('showPlan').checked=true;run={project:snapshot(),segments:plan.segments.map(s=>({...s})),total:plan.steps.length,completed:0,index:0,before:0,job:0,hold:false,recover:false,sending:false,started:Date.now()};persistRun();updateEditor();await nextSegment();
 };
 async function nextSegment(){
@@ -351,7 +432,7 @@ function processRun(){
  }else if(status.state==='fault'){r.hold=true;r.recover=true;persistRun()}
 }
 function finishRun(){
- if(!run)return;const r=run;run=null;persistRun();simPos=r.total;updateEditor();renderBoard();
+ if(!run)return;const r=run;saveCreation(r);playSound('done');run=null;persistRun();simPos=r.total;updateEditor();renderBoard();
  const duration=Math.max(0,Math.round((Date.now()-r.started)/1000));
  modal(demo?'Dimostrazione completata!':'Missione completata!',demo?'Il robot virtuale ha completato '+r.total+' cicli di posa. Nessun comando è stato inviato alla macchina.':'Il robot ha completato '+r.total+' cicli di posa in '+Math.floor(duration/60)+' min '+duration%60+' s. Rimuovi delicatamente il robot e preparati a dare il via allo spettacolo!',{ok:'Fantastico!',cancel:false,style:'success',icon:'✓'});
 }
@@ -457,7 +538,7 @@ async function applyConfig(save){
  let values;try{values=fieldValues()}catch(e){toast(e.message);return}
  if(!await modal(save?'Salvare la configurazione?':'Applicare i nuovi valori?','Il robot deve essere fermo. Le modifiche ai servo possono produrre piccoli movimenti: tieni libero il meccanismo.'+(save?(demo?' I valori resteranno nella sessione virtuale.':' I valori resteranno nella memoria dell’ESP32.'):''),{ok:save?(demo?'Salva nella demo':'Salva nell’ESP32'):'Applica',cancel:'Annulla',icon:'⚙'}))return;
  configBusy=true;refresh();try{
-  for(const [,key] of fields)if(values[key]!==cfg[key])await request('SET '+key+' '+values[key],'SET '+key);
+  for(const [,key] of fields)if((modernFirmware||!optionalKeys.includes(key))&&values[key]!==cfg[key])await request('SET '+key+' '+values[key],'SET '+key);
   if(save)await request('SAVE','SAVE');
   await getConfig();$('cfgStatus').textContent=save?(demo?'Salvati nella demo':'Salvati nell’ESP32'):'Applicati, non salvati';toast(save?(demo?'Impostazioni salvate nella demo':'Impostazioni salvate nella macchina'):'Valori applicati per prova');
  }catch(e){toast(e.message);try{await getConfig()}catch{}}finally{configBusy=false;refresh()}
@@ -466,7 +547,7 @@ $('applyConfig').onclick=()=>applyConfig(false);$('saveConfig').onclick=()=>appl
 $('loadConfig').onclick=async()=>{if(await action('LOAD')){try{await getConfig();toast('Valori salvati ripristinati')}catch(e){toast(e.message)}}};
 $('defaultConfig').onclick=async()=>{if(!await modal('Ripristinare i valori iniziali?','Le impostazioni predefinite verranno applicate. Salvale nell’ESP32 per renderle permanenti.',{ok:'Ripristina',cancel:'Annulla',icon:'↺'}))return;if(await action('DEFAULT')){try{await getConfig();$('cfgStatus').textContent='Predefiniti, non salvati'}catch(e){toast(e.message)}}};
 $('exportConfig').onclick=()=>{try{download('DominoStudio-config.txt',{format:'CarloMes-DominoConfig',version:1,values:fieldValues()});toast('Configurazione esportata')}catch(e){toast(e.message)}};
-$('importConfig').onclick=()=>$('cfgFile').click();$('cfgFile').onchange=async()=>{const f=$('cfgFile').files[0];$('cfgFile').value='';if(!f)return;try{if(f.size>100000)throw Error('File troppo grande');const o=JSON.parse(await f.text());if(o.format!=='CarloMes-DominoConfig'||o.version!==1)throw Error('Formato non valido');fillConfig(validateConfig(o.values));$('cfgStatus').textContent='Importati, non inviati';toast('Valori importati. Applica o salva per inviarli.')}catch(e){toast(e.message)}};
+$('importConfig').onclick=()=>$('cfgFile').click();$('cfgFile').onchange=async()=>{const f=$('cfgFile').files[0];$('cfgFile').value='';if(!f)return;try{if(f.size>100000)throw Error('File troppo grande');const o=JSON.parse(await f.text());if(o.format!=='CarloMes-DominoConfig'||o.version!==1)throw Error('Formato non valido');fillConfig(validateConfig({...defaults,...o.values}));$('cfgStatus').textContent='Importati, non inviati';toast('Valori importati. Applica o salva per inviarli.')}catch(e){toast(e.message)}};
 function drawStock(){
  const c=$('stockCanvas'),ctx=c.getContext('2d'),w=c.width,h=c.height;ctx.clearRect(0,0,w,h);
  let stock=connected?status.stock:-1,active=stock>=0?status.col-1:-1,used=stock>=0?CAP-stock:0;
@@ -501,7 +582,7 @@ function heroArt(){
  for(const {x,y,t} of tiles){const a=proj(x-4,y-15),b=proj(x+4,y-15),d=proj(x-4,y+15),e=proj(x+4,y+15),A=proj(x-4,y-15,44),B=proj(x+4,y-15,44),D=proj(x-4,y+15,44),E=proj(x+4,y+15,44);poly([a,b,B,A],t>.58?'#387d9d':'#3e6ba9');poly([b,e,E,B],t>.58?'#79f0c6':'#8fbaff');poly([A,B,E,D],t>.58?'#ccffec':'#d7e8ff');ctx.fillStyle='#0f3851';for(const z of [14,29]){const p=proj(x+4,y,z);ctx.beginPath();ctx.ellipse(p[0],p[1],2.4,2.1,0,0,7);ctx.fill()}}
  const robot=proj(208,80*Math.sin(2*Math.PI*1.25));ctx.save();ctx.translate(robot[0],robot[1]-14);ctx.fillStyle='#091e32';ctx.beginPath();ctx.ellipse(0,9,47,19,0,0,7);ctx.fill();ctx.fillStyle='#254b70';ctx.beginPath();ctx.roundRect(-41,-32,82,43,11);ctx.fill();ctx.strokeStyle='#77b8e4';ctx.stroke();ctx.fillStyle='#152a49';ctx.beginPath();ctx.ellipse(-10,-49,30,19,0,0,7);ctx.fill();for(let i=0;i<7;i++){const a=i/7*2*Math.PI;ctx.fillStyle='#74b5e3';ctx.fillRect(-14+Math.cos(a)*21,-50+Math.sin(a)*11,9,36)}ctx.fillStyle='#a5e5ff';ctx.fillRect(24,-20,11,8);ctx.restore();
 }
-createSettings();fillConfig();buildGallery();heroArt();
+createSettings();fillConfig();buildGallery();heroArt();updateStats();
 drawMini($('newArt'),P.preset('M5 70 C30 5 65 96 100 22'),'#8ebcff','#1a355a');
 drawMini($('galleryArt'),P.templates[0][1],'#73e5b7','#1b403e');
 drawMini($('importArt'),P.preset('M10 80 V20 H65 L90 45 V80 H10 M65 20 V45 H90'),'#ffcc8d','#493b36');

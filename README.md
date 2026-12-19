@@ -15,16 +15,17 @@ Telecomando e Designer di percorsi per il robot posa-domino. Web Bluetooth BLE, 
 
 ## Cablaggio
 
-| ESP32 | Componente |
-| --- | --- |
-| GPIO 25 | ENA L298N (rimuovere jumper ENA) |
-| GPIO 26 | IN1 L298N |
-| GPIO 27 | IN2 L298N |
-| GPIO 18 | Segnale servo sterzo 180° |
-| GPIO 19 | Segnale servo carosello 360° |
-| GPIO 32 | Microswitch carosello NO |
-| GPIO 33 | Microswitch espulsore NO |
-| GND | Comune a driver, servo, batteria e switch COM |
+| Etichetta | ESP32 | Componente |
+| --- | --- | --- |
+| E | GPIO 25 | ENA L298N (rimuovere jumper ENA) |
+| A | GPIO 26 | IN1 L298N |
+| I | GPIO 27 | IN2 L298N |
+| S | GPIO 18 | Segnale servo sterzo 180° |
+| R | GPIO 19 | Segnale servo carosello 360° |
+| C | GPIO 32 | Microswitch carosello NO |
+| D | GPIO 33 | Microswitch espulsore NO |
+| G | GND | Comune a driver, servo, batteria e switch COM |
+| B | VIN/5V | Alimentazione regolata 5 V (verificare la scheda) |
 
 Motore TT sui terminali OUT1/OUT2 del canale A del driver. Verificare che il motore giri nel verso di avanzamento; l'inversione è configurabile. I microswitch sono di default attivi LOW con pull-up interno: NO al GPIO, COM a GND, NC non collegato. Non applicare 5 V ai GPIO dell'ESP32. I servo richiedono l'alimentazione conforme alle loro specifiche (tipicamente 5 V), **non** la linea 3,3 V della scheda. Verificare che riconoscano il segnale di controllo a 3,3 V.
 
@@ -83,8 +84,21 @@ Coordinate x verso destra e y verso il basso. I punti sono un percorso continuo,
 
 Tieni premuto Avanti per posare domino e rilascia per fermarti. Sterzo regolabile. Riprendi premendo nuovamente Avanti; **Termina guida dopo il ciclo** conclude il ciclo/riallineamento in corso (con conferma) e consente di iniziare un percorso nuovo. La retromarcia è una prova a singolo ciclo con il carosello rimosso; evita di invertire il meccanismo carico, poi riallinea l'espulsore. Non è possibile spostarsi liberamente in retromarcia con domino caricati.
 
-## Test e limiti V1
+## Novità V1.3
 
-`node tests/planner.test.cjs` verifica il planner e il formato di importazione. La compilazione Arduino-ESP32 3.3.5 per ESP32 Dev Module è riuscita (84% flash programma, 12% RAM statica). Il codice non costituisce collaudo hardware; verificare sul banco prima di usare la macchina. Non sono inclusi sensori ToF, importazione SVG o componenti extra.
+1. **Orientamento:** rotazione 0°, 90°, 180°, 270° (scambia le dimensioni dell’area quando necessario), specchio orizzontale. Il disegno mantiene le proporzioni; Annulla/Ripristina sono disponibili.
+2. **Inverti partenza:** inverte l’ordine dei punti e ricalcola la freccia di partenza. Il robot posa sempre avanzando, non in retromarcia.
+3. **Tempo stimato:** stima da durata media dei cicli e dei cambi colonna misurati dal firmware; prima delle misure usa 1,5 s/ciclo e 1 s/cambio. Durante la posa mostra il residuo; esclude le pause per le ricariche. Il tempo reale varia con velocità, servo e batteria.
+4. **Velocità intelligente:** impostazione ESP32 (attiva inizialmente con riduzione massima del 15%, regolabile 0–40%). Riduce proporzionalmente il PWM in curva, solo nella ricerca dello scatto dell’espulsore, lasciando invariato il PWM della fase post-switch e il numero di cicli. La velocità minima è 50/255. Prima della posa verificare con ruote sollevate e poi con una breve curva che il motore non si blocchi: se necessario diminuire il rallentamento o disattivarlo. Ricalibrare distanza e raggi se si cambia velocità.
+5. **Avvisi sonori:** tre segnali distinti per ricarica, fine e guasto. Impostazione locale del browser; richiede una pagina aperta e audio consentito. Gli avvisi visivi e gli arresti indipendenti del firmware rimangono.
+6. **Le mie creazioni:** ultimi 20 percorsi completati in questo browser, con anteprima, data, cicli e durata trascorsa. Riapri e salva TXT. Le prove demo hanno archivio separato. Non è un backup remoto.
+7. **Statistiche robot:** cicli, distanza stimata in base alla distanza calibrata al momento di ciascun ciclo, caricamenti completi confermati (incluso primo carico) e tempo operativo (anche test, esclusi intervalli in pausa). Sono conservati in un unico record NVS, con salvataggi a motori fermi, a intervalli o ai cambi colonna quando possibile. Un'interruzione improvvisa di alimentazione può perdere gli ultimi cicli o secondi non ancora salvati. Reset configurazione non azzera i contatori. Non verificano fisicamente la presenza della tessera.
+8. **Checklist automatica:** controlla connessione, configurazione letta e meccanismo allineato e fermo, compatibilità geometrica e disponibilità di domino. Confermare manualmente posizione, orientamento, percorso libero da ostacoli e carico reale; le ricariche necessarie non bloccano un percorso valido.
+
+Per utilizzare velocità adattiva e statistiche permanenti scaricare il nuovo INO dalla pagina di ingresso e caricarlo sull'ESP32. Le impostazioni precedenti compatibili vengono mantenute; un firmware precedente non offre i due nuovi parametri o le statistiche. Le lettere dei cavi e tutti i GPIO restano invariati.
+
+## Test e limiti V1.3
+
+`node tests/planner.test.cjs` verifica il planner e il formato di importazione. Il workflow GitHub Actions compila ogni aggiornamento per Arduino-ESP32 3.3.5 / ESP32 Dev Module e verifica l’interfaccia con Playwright e Bluetooth simulato. Il codice non costituisce collaudo hardware; verificare sul banco prima di usare la macchina. Non sono inclusi sensori ToF, importazione SVG o componenti extra.
 
 Meccanica e valori di riferimento: [DIY Machines – RC Domino Laying Machine](https://www.diymachines.co.uk/rc-domino-laying-machine), [repository originale](https://github.com/DIY-Machines/RC-Domino-Machine-V1). Firmware e interfaccia Carlo.Mes implementati separatamente. Documentazione: [Arduino-ESP32 LEDC](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/ledc.html), [Web Bluetooth](https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API).

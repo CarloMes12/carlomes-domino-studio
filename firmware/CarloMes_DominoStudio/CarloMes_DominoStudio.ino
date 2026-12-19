@@ -1,5 +1,5 @@
 /*
-  Carlo.Mes Domino Studio V1.0 – ESP32 DevKit V1 (ESP32 WROOM)
+  Carlo.Mes Domino Studio V1.3 – ESP32 DevKit V1 (ESP32 WROOM)
   Meccanica DIY Machines, RC Domino Laying Machine V1/V3:
   https://www.diymachines.co.uk/rc-domino-laying-machine
   Firmware nuovo, BLE GATT, nessun Wi-Fi/Blynk/LCD, nessuna libreria esterna.
@@ -24,7 +24,7 @@ constexpr char TX_UUID[]="3de10003-61ac-4f16-8732-ccad10260001";
 struct Param { const char *key; float value, def, lo, hi; bool integer; };
 #define P(k,v,l,h,i) {k,v,v,l,h,i}
 Param cfg[]={
- P("speed",120,50,255,true), P("motorInvert",0,0,1,true),
+ P("speed",120,50,255,true), P("smartSpeed",1,0,1,true), P("curveSlow",15,0,40,true), P("motorInvert",0,0,1,true),
  P("ramp",0,0,1000,true), P("brake",0,0,250,true),
  P("center",90,45,135,true), P("left",40,5,60,true), P("right",40,5,60,true),
  P("steerInvert",0,0,1,true), P("settle",180,0,1000,true),
@@ -132,6 +132,32 @@ int motorDir=1;
 uint32_t entered=0, cycleStart=0,indexStart=0,motorStart=0,lastPing=0,lastStatus=0,pauseAt=0;
 const char *faultCode="-";
 bool dirty=true;
+// Persistent, estimated usage. A single NVS record avoids partial counter updates.
+struct Usage { uint64_t cycles, distanceMm, reloads, activeMs; uint32_t cycleMs, indexMs; };
+Usage usage{};
+bool usageDirty=false;
+uint64_t savedCycles=0;
+uint32_t lastUsageTick=0,lastUsageSave=0,lastUsageReport=0;
+void loadUsage(){
+ if(prefs.getBytesLength("usage-v1")==sizeof(usage))prefs.getBytes("usage-v1",&usage,sizeof(usage));
+ savedCycles=usage.cycles;
+}
+void saveUsage(){
+ if(!usageDirty)return;
+ if(prefs.putBytes("usage-v1",&usage,sizeof(usage))==sizeof(usage)){
+  usageDirty=false;savedCycles=usage.cycles;
+ }
+ lastUsageSave=millis();
+}
+void sendUsage(){
+ char b[150];snprintf(b,sizeof(b),"T %llu %llu %llu %llu %lu %lu",
+ (unsigned long long)usage.cycles,(unsigned long long)usage.distanceMm,
+ (unsigned long long)usage.reloads,(unsigned long long)usage.activeMs,
+ (unsigned long)usage.cycleMs,(unsigned long)usage.indexMs);
+ say(b);lastUsageReport=millis();
+}
+uint32_t averageMs(uint32_t avg,uint32_t sample){return avg?(avg*7+sample)/8:sample;}
+
 const char* stateName(){
  if(stage==FAULT)return "fault";
  if(paused)return "paused";
@@ -153,6 +179,11 @@ void motorOutput(){
  digitalWrite(IN1,f?HIGH:LOW);digitalWrite(IN2,f?LOW:HIGH);
  uint32_t r=vi("ramp");uint32_t elapsed=millis()-motorStart;
  int power=vi("speed");
+ // Do not change the PWM of the calibrated switch-to-stop phase.
+ if(vi("smartSpeed")&&(mode==PATH||mode==MANUAL)&&(stage==EXIT_E||stage==FIND_E)){
+  float turn=fminf(1.0f,fabsf(angleCmd)/100.0f);
+  power=max(50,(int)lroundf(power*(1.0f-turn*vi("curveSlow")/100.0f)));
+ }
  if(r&&elapsed<r)power=max(50,(int)(power*elapsed/r));
  pwm(ENA,0,power);
 }
@@ -184,6 +215,7 @@ void beginCycle(){
 void beginIndex(){stopMotor();indexStart=millis();enter(sc.stable?INDEX_CLEAR:INDEX_FIND);}
 void afterIndex(){
  carousel(vi("neutral"));
+ usage.indexMs=averageMs(usage.indexMs,millis()-indexStart);usageDirty=true;
  if(mode==TEST_INDEX){finish();return;}
  col=col%7+1;used=0;
  if(mode==REFILL){stock=CAPACITY;stockKnown=true;finish();return;}
@@ -196,6 +228,8 @@ void cycleComplete(){
  if(mode==REVERSE){homed=false;done=1;finish();return;}
  if(mode!=PATH&&mode!=MANUAL){fail("STATE");return;}
  stock--;used++;total++;done++;dirty=true;
+ usage.cycles++;usage.distanceMm+=lroundf(v("spacing")*10.0f);
+ usage.cycleMs=averageMs(usage.cycleMs,millis()-cycleStart+vi("settle"));usageDirty=true;
  if(stock<=0){stopAll();enter(EMPTY);return;}
  if(used>=STACK){beginIndex();return;}
  if((mode==PATH&&done>=target)||(mode==MANUAL&&manualFinish)){finish();return;}
@@ -244,6 +278,7 @@ void command(char *line){
  int n=0,x=0,y=0;
  if(!strcmp(cmd,"PING")){lastPing=millis();return;}
  if(!strcmp(cmd,"STATUS")){status();return;}
+ if(!strcmp(cmd,"STATS")){sendUsage();return;}
  if(!strcmp(cmd,"PAUSE")){pauseMotion();ack("PAUSE");return;}
  if(!strcmp(cmd,"CANCEL")){cancel();ack("CANCEL");return;}
  if(!strcmp(cmd,"RESUME")){if(!paused){err("NOT_PAUSED");return;}lastPing=millis();resumeMotion();ack("RESUME");return;}
@@ -276,6 +311,7 @@ void command(char *line){
  if(!validConfig()){err("CONFIG_LIMITS");return;}
  if(!strcmp(cmd,"FULL")){
   if(!homed||paused||!configAllowed()||stage==FAULT){err("ALIGN_REQUIRED");return;}
+  if(!stockKnown||stock<CAPACITY){usage.reloads++;usageDirty=true;}
   if(stage==EMPTY){
    // Reload all seven stacks, without changing carousel orientation.
    stock=CAPACITY;stockKnown=true;
@@ -321,7 +357,7 @@ void setup(){
  pinMode(IN1,OUTPUT);pinMode(IN2,OUTPUT);pinMode(ENA,OUTPUT);
  digitalWrite(IN1,LOW);digitalWrite(IN2,LOW);digitalWrite(ENA,LOW);
  pinMode(SW_C,INPUT_PULLUP);pinMode(SW_E,INPUT_PULLUP);
- prefs.begin("domino-v1",false);loadCfg();
+ prefs.begin("domino-v1",false);loadCfg();loadUsage();
  pwmSetup(ENA,0,1000,8);pwmSetup(STEER,2,50,16);pwmSetup(CAROUSEL,4,50,16);
  stopAll();steering(0);se.reset();sc.reset();
  incoming=xQueueCreate(24,sizeof(Message));
@@ -331,9 +367,12 @@ void setup(){
  tx=svc->createCharacteristic(TX_UUID,BLECharacteristic::PROPERTY_NOTIFY);tx->addDescriptor(new BLE2902);
  BLECharacteristic *rx=svc->createCharacteristic(RX_UUID,BLECharacteristic::PROPERTY_WRITE);rx->setCallbacks(new RxCallbacks);
  svc->start();BLEAdvertising *adv=BLEDevice::getAdvertising();adv->addServiceUUID(SERVICE);adv->setScanResponse(true);adv->start();
- lastPing=millis();
+ lastPing=millis();lastUsageTick=lastUsageSave=millis();
 }
 void loop(){
+ uint32_t now=millis();
+ if(inMotion()&&!paused){usage.activeMs+=now-lastUsageTick;usageDirty=true;}
+ lastUsageTick=now;
  se.tick();sc.tick();
  if(lost){lost=false;pauseMotion();xQueueReset(incoming);BLEDevice::startAdvertising();dirty=true;}
  if(overflowed){overflowed=false;xQueueReset(incoming);pauseMotion();err("RX_OVERFLOW");}
@@ -341,6 +380,12 @@ void loop(){
  Message m;
  if(connected){for(int i=0;i<5&&xQueueReceive(incoming,&m,0)==pdTRUE;i++){command(m.text);if(!connected){pauseMotion();break;}}}
  taskTick();
+ // Never write flash while a motor is energized. Checkpoint at safe boundaries,
+ // at least every column when possible, and shortly after stopping.
+ bool quiet=paused||!inMotion();
+ if(usageDirty&&(quiet||stage==SETTLE)&&
+   (usage.cycles-savedCycles>=STACK||millis()-lastUsageSave>=(quiet?2000UL:30000UL)))saveUsage();
+ if(connected&&millis()-lastUsageReport>=2000)sendUsage();
  if(connected&&(dirty||millis()-lastStatus>=400))status();
  delay(2);
 }

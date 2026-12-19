@@ -96,7 +96,7 @@ function parse(txt){
  const w=Number(o.canvas?.width),h=Number(o.canvas?.height);
  if(!Number.isFinite(w)||!Number.isFinite(h)||w<50||h<50||w>2000||h>2000)throw Error("Area non valida (50–2.000 cm).");
  if(!Array.isArray(o.points)||o.points.length<2||o.points.length>12000||!o.points.every(p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&Math.abs(p[0])<10000&&Math.abs(p[1])<10000))throw Error("Coordinate non valide.");
- return {name:o.name.trim(),width:w,height:h,points:o.points};
+ return {name:o.name.trim(),width:w,height:h,points:o.points,...([0,90,180,270].includes(o.rotation)?{rotation:o.rotation}:{})};
 }
 // Presets are continuous centerlines, built out of tangent circles/lines and
 // smooth parametric curves. Units are normalized and converted to cm at opening.
@@ -232,6 +232,21 @@ function preset(d){
  for(let i=0;i<=Math.ceil(length/1.5);i++){const a=p.getPointAtLength(Math.min(length,i*1.5));out.push([a.x,a.y]);}
  return out;
 }
-const api={clamp,dist,bounds,fit,resize,plan,parse,templates,preset,integrate,minRadius,makeProject,adaptDrawing};
+// Exact right-angle transformations preserve distances, including on rectangular areas.
+function rotatePath(points,area,degrees){
+ const [w,h]=area;const d=((degrees%360)+360)%360;
+ if(d===90)return {points:points.map(([x,y])=>[h-y,x]),area:[h,w]};
+ if(d===180)return {points:points.map(([x,y])=>[w-x,h-y]),area:[w,h]};
+ if(d===270)return {points:points.map(([x,y])=>[y,w-x]),area:[h,w]};
+ return {points:points.map(p=>p.slice()),area:[w,h]};
+}
+function estimateTime(count,stock,cycleMs=0,indexMs=0){
+ if(!count)return 0;
+ const used=stock>0?(133-stock)%19:0;
+ const lastEmpty=stock>0&&count>=stock&&(count-stock)%133===0;
+ const switches=Math.floor((used+count)/19)-(lastEmpty?1:0);
+ return count*(cycleMs||1500)+switches*(indexMs||1000);
+}
+const api={rotatePath,estimateTime,clamp,dist,bounds,fit,resize,plan,parse,templates,preset,integrate,minRadius,makeProject,adaptDrawing};
 if(typeof module!=="undefined")module.exports=api;else root.DominoPlanner=api;
 })(typeof window!=="undefined"?window:globalThis);
